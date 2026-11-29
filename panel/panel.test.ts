@@ -1628,8 +1628,8 @@ test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, g
   vm.runInNewContext(stripTs(actMatch[0] + clickMatch[0] + keyMatch[0]), actBox);
   const thmTarget = { dataset: { a: "thm", i: "light" }, closest: () => thmTarget };
   evHandlers.keydown({ key: "ArrowRight", target: thmTarget, preventDefault() {} });
-  assert.equal(actBox.themePref, "light", "ArrowRight on theme radio must advance themePref");
-  assert.equal(actBox.focusedRadio, 1, "ArrowRight on theme radio must move roving focus");
+  assert.equal(actBox.themePref, "dark", "ArrowRight on focused Light radio must advance to Dark");
+  assert.equal(actBox.focusedRadio, 2, "ArrowRight on focused Light radio must move focus to Dark");
   const rowTarget = { dataset: { a: "row", i: "s-crit" }, closest: () => rowTarget };
   const cfgTarget = { dataset: { a: "cfg", i: "" }, closest: () => cfgTarget };
   await evHandlers.click({ target: rowTarget, stopPropagation() {} });

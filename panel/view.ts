@@ -1278,7 +1278,7 @@ onD("keydown", (ev) => {
   const el = (ev.target as Element | null)?.closest?.<HTMLElement>("[data-a]"); if (!el) return;
   if (/^(Enter| )$/.test(ev.key) && el.dataset.a === "row") { ev.preventDefault(); ACT.row(el.dataset.i || "", {} as MouseEvent); }
   else if (/^Arrow(Left|Right)$/.test(ev.key) && el.dataset.a === "tab") { ev.preventDefault(); setFilterTab(FIDS[(FIDS.indexOf(filterTab) + (ev.key === "ArrowRight" ? 1 : 2)) % 3], true); }
-  else if (/^Arrow(Left|Right|Up|Down)$/.test(ev.key) && el.dataset.a === "thm") { ev.preventDefault(); const idx = M.max(0, THS.indexOf(themePref)), nIdx = (idx + (/^Arrow(Right|Down)$/.test(ev.key) ? 1 : 2)) % 3; ACT.thm(THS[nIdx], {} as MouseEvent); uThBtns[nIdx]?.focus?.(); }
+  else if (/^Arrow(Left|Right|Up|Down)$/.test(ev.key) && el.dataset.a === "thm") { ev.preventDefault(); const idx = M.max(0, THS.indexOf(parseTheme(el.dataset.i))), nIdx = (idx + (/^Arrow(Right|Down)$/.test(ev.key) ? 1 : 2)) % 3; ACT.thm(THS[nIdx], {} as MouseEvent); uThBtns[nIdx]?.focus?.(); }
 });
 
 const canForceDb = (): boolean => !D.hidden && viewMode === DB && canCallTools;
