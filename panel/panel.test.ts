@@ -1676,7 +1676,7 @@ test("grid view (data-insp=0) stretches cards to equal row height, collapses sub
   assert.equal(withRec[2][6].hidden, true);
   assert.ok(withRec[2][3].textContent.includes("缓存 86%"));
 
-  // 2. Grid mode (data-insp=0): hides .cr-subs tree, shows crisp 1-line .cr-sub-foot
+  // 2. Grid mode (data-insp=0): hides .cr-subs tree, shows crisp 1-line .cr-sub-foot, and keeps .cr-row-gt pinned below .cr-sub-foot at .cr-item bottom
   sandbox.dismissInspector();
   sandbox.render();
   assert.equal(st.uMain.getAttribute("data-insp"), "0");
@@ -1684,6 +1684,15 @@ test("grid view (data-insp=0) stretches cards to equal row height, collapses sub
   assert.equal(withRec[2][6].hidden, false, "Grid view must render 1-line .cr-sub-foot for active subagents");
   assert.ok(withRec[2][6].textContent.includes("2 个子代理") && withRec[2][6].textContent.includes("1 等待"));
   assert.equal(noRec[2][6].hidden, true, "Card without active subagents hides .cr-sub-foot");
+  const withGt = withRec[2][5].parent!;
+  const noGt = noRec[2][5].parent!;
+  assert.equal(withGt.className, "cr-row-gt");
+  assert.equal(withGt.parent, withRec[0], ".cr-row-gt must be a direct child of .cr-item so .cr-sub-foot does not push it upward");
+  assert.equal(noGt.parent, noRec[0]);
+  assert.equal(withRec[0].children.at(-1), withGt, ".cr-row-gt must sit after .cr-sub-foot at the bottom edge of .cr-item");
+  assert.equal(noRec[0].children.at(-1), noGt);
+  assert.equal(withRec[0].getAttribute("data-tone"), "ok");
+  assert.ok(cssSrc.includes('.cr-main[data-insp="0"] .cr-item[data-tone="er"] .cr-row-gt>i'));
 
   sandbox.setLang("en");
   sandbox.render();
