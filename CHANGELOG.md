@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.1](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.0...v1.7.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **panel:** Clean-Slate responsive Context Radar UI and panel-kit sync ([#53](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/53)) ([be46f83](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/be46f832dece66fe7be09a2d971aebf1856a4e43))
+
 ## [1.7.0](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.6.5...v1.7.0) (2026-11-29)
 
 
