@@ -785,7 +785,7 @@ const mkSel = (k: string, opts: Array<[string | number, string]>, cur: string | 
 const numI = (k: string, v: number, stp: number, mn: number, mx: number): HTMLInputElement => h("input", "si", { "data-s": k, type: "number", step: stp, min: mn, max: mx, value: S(v) });
 const syncThemeUi = (): void => {
   if (!uThBtns.length) return;
-  uThBtns.forEach((b, i) => { const on = themePref === THS[i]; cl(b, "on", on); ar(b, "checked", S(on)); });
+  uThBtns.forEach((b, i) => { const on = themePref === THS[i]; cl(b, "on", on); ar(b, "checked", S(on)); sa(b, "tabindex", on ? 0 : -1); });
 };
 const patchSettingsDrawer = (): void => {
   if (!uSet) return;
@@ -797,7 +797,7 @@ const patchSettingsDrawer = (): void => {
   if (sig === settingsSig) { syncThemeUi(); return; }
   settingsSig = sig;
   const fd = (l: string, c: HTMLElement): HTMLLabelElement => h("label", "sf", 0, sp("s t2", tr(l)), c), dOpt = (v: number): [number, string] => [v, v < 0 ? tr("Paused|暂停") : v ? fmtDur(v) : L(37)], z = isZh();
-  const thBtns = THS.map((th, i) => bt("", "thm", tr(["Follow Agy|跟随 Agy", "Light|浅色", "Dark|深色"][i]), th, { role: "radio", "aria-checked": S(themePref === th) }));
+  const thBtns = THS.map((th, i) => bt("", "thm", tr(["Follow Agy|跟随 Agy", "Light|浅色", "Dark|深色"][i]), th, { role: "radio", "aria-checked": S(themePref === th), tabindex: themePref === th ? 0 : -1 }));
   const tsg = h("div", "cr-seg", { role: "radiogroup", "aria-label": tr("Theme|外观") }, ...thBtns);
   uThBtns = thBtns; syncThemeUi();
   const sels: Array<[string, string, Array<[string | number, string]>, string | number]> = [
@@ -1278,6 +1278,7 @@ onD("keydown", (ev) => {
   const el = (ev.target as Element | null)?.closest?.<HTMLElement>("[data-a]"); if (!el) return;
   if (/^(Enter| )$/.test(ev.key) && el.dataset.a === "row") { ev.preventDefault(); ACT.row(el.dataset.i || "", {} as MouseEvent); }
   else if (/^Arrow(Left|Right)$/.test(ev.key) && el.dataset.a === "tab") { ev.preventDefault(); setFilterTab(FIDS[(FIDS.indexOf(filterTab) + (ev.key === "ArrowRight" ? 1 : 2)) % 3], true); }
+  else if (/^Arrow(Left|Right|Up|Down)$/.test(ev.key) && el.dataset.a === "thm") { ev.preventDefault(); const idx = M.max(0, THS.indexOf(themePref)), nIdx = (idx + (/^Arrow(Right|Down)$/.test(ev.key) ? 1 : 2)) % 3; ACT.thm(THS[nIdx], {} as MouseEvent); uThBtns[nIdx]?.focus?.(); }
 });
 
 const canForceDb = (): boolean => !D.hidden && viewMode === DB && canCallTools;

@@ -1622,9 +1622,14 @@ test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, g
     sameWs: () => true, setFilterTab() {}, openTray() {}, L: () => "", tr: (s: string) => s, fmtK: String,
     FIDS: ["active", "subs", "archived"], K_US: "ui_settings", K_TH: "theme", K_SN: "saved_note_path",
     K_PG: "pending_grant", K_GID: "grant_id", K_CC: "compact_command", K_IS: "is_subagent", K_LCT: "latest_context_tokens",
+    THS: ["follow", "light", "dark"], uThBtns: [{ focus() { actBox.focusedRadio = 0; } }, { focus() { actBox.focusedRadio = 1; } }, { focus() { actBox.focusedRadio = 2; } }], focusedRadio: -1,
     themeSeq: 0, themeLocked: 0, themePref: "follow",
   };
   vm.runInNewContext(stripTs(actMatch[0] + clickMatch[0] + keyMatch[0]), actBox);
+  const thmTarget = { dataset: { a: "thm", i: "light" }, closest: () => thmTarget };
+  evHandlers.keydown({ key: "ArrowRight", target: thmTarget, preventDefault() {} });
+  assert.equal(actBox.themePref, "light", "ArrowRight on theme radio must advance themePref");
+  assert.equal(actBox.focusedRadio, 1, "ArrowRight on theme radio must move roving focus");
   const rowTarget = { dataset: { a: "row", i: "s-crit" }, closest: () => rowTarget };
   const cfgTarget = { dataset: { a: "cfg", i: "" }, closest: () => cfgTarget };
   await evHandlers.click({ target: rowTarget, stopPropagation() {} });
