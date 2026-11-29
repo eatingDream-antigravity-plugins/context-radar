@@ -1519,4 +1519,16 @@ test("triage badges, expanded overview tray, responsive 1360px breakpoints, and 
   const ovEl = sandbox.buildSubTray(sCompact);
   assert.ok(ovEl.textContent.includes("+35.0k"), "overview must display recent token delta and top hotspot");
   assert.ok(ovEl.textContent.includes("精简热点") && ovEl.textContent.includes("接续 / 压缩"));
+
+  // Overview tSig invalidates cleanly when session tokens grow in-place
+  sandbox.setOpen("s-cmp");
+  sandbox.render();
+  assert.ok(cmpRow[3].textContent.includes("335.0k"));
+  sandbox.setSnap({
+    mode: "snapshot",
+    summary: { shown_main_count: 4, running_main_count: 1 },
+    sessions: [sHealthy, sWatch, { ...sCompact, latest_context_tokens: 370_000, remaining_context_tokens: 142_000 }, sCrit],
+  });
+  sandbox.render();
+  assert.ok(cmpRow[3].textContent.includes("370.0k"), "Overview sub-tray must refresh when session token count grows");
 });

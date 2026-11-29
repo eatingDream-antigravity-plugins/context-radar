@@ -426,7 +426,7 @@ let lastSyncTs = !bootOverridden && boot?.mode === K_SN0 ? now() : 0, lastForceT
 let openRowId: string | null = null, loadingKey = "", subTrayRev = 0, bnrPri = false, mountedMode = "", ui: { he: HTMLElement | null } | null = null, lastHandoffSig = "", attentionOnly = false;
 let settingsOpen = false, settingsSaving = false, settingsSig = "";
 let themePref: ThemePreference = parseTheme(snapshot?.[K_US]?.[K_TH] ?? (boot as { theme?: unknown } | null)?.theme), lastHostTheme: "light" | "dark" = parseHostTheme(snapshot?.[K_US]?.[K_LHT] ?? (boot as { lastHostTheme?: unknown } | null)?.lastHostTheme), themeLocked = 0, themeSeq = 0, hostThemeLocked = 0, hostThemeSeq = 0;
-const openTrays = new Map<string, TrayTab>(), heroAutoOv = new Set<string>(), preloadedOv = new Set<string>(), cTurns = new Map<string, TurnsPayload>(), cHot = new Map<string, HotspotsPayload>(), cDist = new Map<string, DistillPayload>(), cAdv = new Map<string, AdvicePayload>(), attemptedGrants = new Set<string>(), rowNodes = new Map<string, RowEntry>(), pinNodes = new Map<string, RowEntry>(), heroChipNodes = new Map<string, HeroChipEntry>();
+const openTrays = new Map<string, TrayTab>(), heroAutoOv = new Set<string>(), preloadedOvRev = new Map<string, string>(), cTurns = new Map<string, TurnsPayload>(), cHot = new Map<string, HotspotsPayload>(), cDist = new Map<string, DistillPayload>(), cAdv = new Map<string, AdvicePayload>(), attemptedGrants = new Set<string>(), rowNodes = new Map<string, RowEntry>(), pinNodes = new Map<string, RowEntry>(), heroChipNodes = new Map<string, HeroChipEntry>();
 const trayMap: Record<"turns" | "hotspots" | "advice", Map<string, unknown>> = { turns: cTurns, hotspots: cHot, advice: cAdv };
 let canCallTools = false, inFlightPoll = false, queuedForce = false, pollSeq = 0, inFlightSeq = 0, pollTimer: TimerHandle | null = null, microTimer: TimerHandle | null = null, copiedTimer: TimerHandle | null = null, autoCmpTimer: TimerHandle | null = null;
 let uDot!: HTMLElement, uSwp!: HTMLElement, uMi!: HTMLElement, uMt!: HTMLElement, uAb!: HTMLElement, uGear!: HTMLElement, uRb!: HTMLElement, uRi!: SVGSVGElement, uB!: BannerState, uSet!: HTMLElement, uThInd!: HTMLElement, uThBtns: HTMLButtonElement[] = [], uH!: HeroState, uF!: FilterState, uAtt!: HTMLElement, uAttM!: HTMLElement, uAttB!: HTMLButtonElement, uGr!: HTMLElement, uMain!: HTMLElement, uPG!: HTMLElement, uPGh!: HTMLElement, uPLs!: HTMLElement, uRG!: HTMLElement, uRGh!: HTMLElement, uLs!: HTMLElement, uCap!: HTMLElement, uEm!: EmptyState, uHl!: HTMLElement;
@@ -628,7 +628,8 @@ const patchDetailBlock = (d: DetailBlock, it: SessionItem, showId: boolean, isHe
   hd(sth, ti < 0); if (ti >= 0) sth.style.transform = `translateX(${ti * 100}%)`;
   [tr("Overview|概览与诊断"), L(41), tr("Turns|逐轮"), L(42)].forEach((lb, i) => { setTxt(tbs[i], lb); tbs[i].dataset.i = cid; cl(tbs[i], "on", cur === TABS[i]); ar(tbs[i], "selected", S(cur === TABS[i])); });
 
-  const tSig = cur ? S([lang, cid, cur, loadingKey, subTrayRev, rs, allowAutoHandoff, canMessage, bnrPri]) : "";
+  const ovSig = cur === "overview" ? S([ctx, it.peak_context_tokens, it.cache_hit_rate, it.cold_cache_count, it.cost_usd, it.turns, tg.cmp]) : "";
+  const tSig = cur ? S([lang, cid, cur, loadingKey, subTrayRev, rs, allowAutoHandoff, canMessage, bnrPri, ovSig]) : "";
   if (tSig !== d[18]) { d[18] = tSig; hd(trE, !cur); setCh(trE, cur ? [buildSubTray(it)] : []); }
   const dm = canDirectMsg(it), fSig = S([lang, cid, lvl, !!it[K_SC], jc, !!it[K_IS], dm, confirmSendId === cid, showId, copiedId === cid, bnrPri, isHero]);
   if (fSig !== d[19]) {
@@ -1004,7 +1005,7 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
         } catch {}
       }
       if (refreshing) finish(); else if (hadErr) render();
-    } else if (sc) { applySnapshot(sc); loadingInitial = false; errorText = ""; finish(); }
+    } else if (sc) { applySnapshot(sc); loadingInitial = false; errorText = ""; finish(); if (typeof maybePreloadHeroOverview === "function") maybePreloadHeroOverview(); }
   } catch (err: unknown) {
     if (seq !== pollSeq) return;
     pollErrors += 1; errorText = `${(err as { message?: unknown } | null)?.message || err}`; ct(spinTimer); showSpinner = false; refreshing = false; render();
@@ -1013,33 +1014,42 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
 
 const ERT = { estimated_remaining_turns: 12 };
 const withBusy = async (key: string, fn: () => Promise<void>): Promise<void> => { if (!canCallTools) return; loadingKey = key; render(); try { await fn(); } catch { flashMicro(L(27)); } finally { loadingKey = ""; render(); } };
+const fetchOverviewDatasets = async (cid: string): Promise<boolean> => {
+  const [tSettled, hSettled] = await Promise.allSettled([
+    callTool(`${K_PF}turns`, { [K_CID]: cid, limit: 24 }),
+    callTool(`${K_PF}${K_HS}`, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
+  ]);
+  let changed = false;
+  if (tSettled.status === "fulfilled" && !tSettled.value?.[K_ERR] && tSettled.value?.[K_SC2]) {
+    cTurns.set(cid, tSettled.value[K_SC2] as TurnsPayload);
+    changed = true;
+  }
+  if (hSettled.status === "fulfilled" && !hSettled.value?.[K_ERR] && hSettled.value?.[K_SC2]) {
+    cHot.set(cid, hSettled.value[K_SC2] as HotspotsPayload);
+    changed = true;
+  }
+  return changed;
+};
 const preloadOverviewExtras = async (cid: string): Promise<void> => {
   if (!canCallTools) return;
   try {
-    const [tRes, hRes] = await Promise.all([
-      callTool(`${K_PF}turns`, { [K_CID]: cid, limit: 24 }),
-      callTool(`${K_PF}${K_HS}`, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
-    ]);
-    let changed = false;
-    if (!tRes?.[K_ERR] && tRes?.[K_SC2]) { cTurns.set(cid, tRes[K_SC2] as TurnsPayload); changed = true; }
-    if (!hRes?.[K_ERR] && hRes?.[K_SC2]) { cHot.set(cid, hRes[K_SC2] as HotspotsPayload); changed = true; }
-    if (changed) { subTrayRev += 1; render(); }
+    if (await fetchOverviewDatasets(cid)) { subTrayRev += 1; render(); }
   } catch {}
 };
 const maybePreloadHeroOverview = (): void => {
   if (!canCallTools || viewMode !== DB) return;
   const h = getHero();
-  if (h?.id && !preloadedOv.has(h.id)) { preloadedOv.add(h.id); void preloadOverviewExtras(h.id); }
+  if (!h?.id) return;
+  const rev = `${num(h.turns)}:${num(h[K_LCT])}`;
+  if (preloadedOvRev.get(h.id) !== rev) {
+    preloadedOvRev.set(h.id, rev);
+    void preloadOverviewExtras(h.id);
+  }
 };
 const loadTrayData = (cid: string, tab: TrayTab): Promise<void> | void => {
   if (tab === "overview") {
     return withBusy(`overview:${cid}`, async () => {
-      const [tRes, hRes] = await Promise.all([
-        callTool(`${K_PF}turns`, { [K_CID]: cid, limit: 24 }),
-        callTool(`${K_PF}${K_HS}`, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
-      ]);
-      if (!tRes?.[K_ERR] && tRes?.[K_SC2]) cTurns.set(cid, tRes[K_SC2] as TurnsPayload);
-      if (!hRes?.[K_ERR] && hRes?.[K_SC2]) cHot.set(cid, hRes[K_SC2] as HotspotsPayload);
+      await fetchOverviewDatasets(cid);
       subTrayRev += 1;
     });
   }
@@ -1098,14 +1108,21 @@ const ACT: Record<string, (id: string, ev: MouseEvent) => unknown> = {
   aut: () => { (autoRefresh = !autoRefresh) ? scheduleNextPoll() : cancelPoll(); render(); },
   cfg: () => { settingsOpen = !settingsOpen; settingsSig = ""; render(); },
   thm: (id) => {
-    const prev = themePref, next = parseTheme(id);
+    const next = parseTheme(id);
+    const revert = (): void => {
+      const accepted = parseTheme(snapshot?.[K_US]?.[K_TH]);
+      themePref = accepted;
+      bridge.setThemePreference?.(accepted);
+      syncThemeUi();
+      flashMicro(L(35));
+    };
     themePref = next; bridge.setThemePreference?.(next); syncThemeUi();
     if (!canCallTools) return;
     const g = ++themeSeq; themeLocked = g;
     void uiAct({ action: K_SP, [K_TH]: next }).then((r) => {
       const sc = r?.[K_SC2] as SetPrefsPayload | undefined;
       if (r?.[K_ERR] || !sc?.[K_US]) {
-        if (themeSeq === g) { themePref = prev; bridge.setThemePreference?.(prev); syncThemeUi(); flashMicro(L(35)); }
+        if (themeSeq === g) revert();
         return;
       }
       if (snapshot) {
@@ -1113,7 +1130,7 @@ const ACT: Record<string, (id: string, ev: MouseEvent) => unknown> = {
         curUs[K_TH] = sc[K_US][K_TH] ?? next;
       }
     }).catch(() => {
-      if (themeSeq === g) { themePref = prev; bridge.setThemePreference?.(prev); syncThemeUi(); flashMicro(L(35)); }
+      if (themeSeq === g) revert();
     }).finally(() => { if (themeLocked === g) themeLocked = 0; });
   },
   att: () => { attentionOnly = !attentionOnly; render(); },

@@ -175,7 +175,7 @@ fn quick_disk_activity_sig(data_root: &Path) -> DiskActivitySig {
 struct SnapshotInputs {
     disk: DiskActivitySig,
     grants: Option<GrantFileSignature>,
-    settings_sig: (String, Option<(i128, u64, u64)>, Option<String>),
+    settings_sig: crate::settings::SettingsSignature,
 }
 
 impl SnapshotInputs {
