@@ -869,15 +869,21 @@ const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[],
     if (isGrid && actSubs.length) {
       const hasErr = actSubs.some((x) => x.live_status === "error");
       const waitN = actSubs.filter((x) => x.live_status === "waiting").length;
-      const maxTok = M.max(0, ...actSubs.map((x) => num(x[K_LCT])));
-      const maxSubPct = M.max(0, ...actSubs.map((x) => clp(x.context_pct ?? (num(x[K_LCT]) / getLim(x)) * 100)));
+      const subPctOf = (x: SessionItem): number => clp(x.context_pct ?? (num(x[K_LCT]) / getLim(x)) * 100);
+      let topSub = actSubs[0];
+      let topPct = subPctOf(topSub);
+      let topTok = num(topSub[K_LCT]);
+      for (const s of actSubs.slice(1)) {
+        const p = subPctOf(s), tk = num(s[K_LCT]);
+        if (p > topPct || (p === topPct && tk > topTok)) { topSub = s; topPct = p; topTok = tk; }
+      }
       const fDot = hasErr ? "err" : waitN > 0 ? "wait" : "run";
       const stateNote = hasErr ? tr("Error|出错") : waitN > 0 ? (isZh() ? `${waitN} 等待` : `${waitN} waiting`) : tr("Running|运行中");
       setCh(subFoot, [
         sp(`dt ${fDot}`),
         sp("k", subTxt(actSubs.length)),
         sp("t3", `· ${stateNote}`),
-        maxTok > 0 ? sp("m", `${fmtK(maxTok)} · ${rd(maxSubPct)}%`) : null,
+        topTok > 0 ? sp("m", `${fmtK(topTok)} · ${rd(topPct)}%`) : null,
       ]);
     }
     const activeEl = D.activeElement as HTMLElement | null;
