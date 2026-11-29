@@ -239,7 +239,7 @@ interface UiMessageResponse {
   };
 }
 
-type TrayTab = "turns" | "hotspots" | "advice";
+type TrayTab = "overview" | "turns" | "hotspots" | "advice";
 type FilterTab = "active" | "subs" | "archived";
 type LevelTone = "ok" | "wn" | "er";
 type SafeLevel = "ok" | "warn" | "critical";
@@ -272,6 +272,8 @@ type DetailBlock = [
   HTMLElement,
   string,
   string,
+  HTMLElement,
+  HTMLElement,
 ];
 type RowEntry = [HTMLElement, HTMLElement, HTMLElement[], HTMLElement, DetailBlock | null];
 type HeroChipEntry = [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
@@ -382,7 +384,9 @@ const K_CC2 = "currency_code", K_FX = "fx_rate", K_PI = "poll_interval_sec", K_B
 const THS: readonly ThemePreference[] = ["system", "light", "dark"];
 const parseTheme = (v: unknown): ThemePreference => (v === "light" || v === "dark" ? v : "system");
 const parseHostTheme = (v: unknown): "light" | "dark" => (v === "light" ? "light" : "dark");
-const DEF_T: [number, number, number] = [30e4, 36e4, 43e4], thrs = (it: SessionItem): [number | undefined, number | undefined, number | undefined] => [it.min_compact_tokens, it[K_RCT], it.urgent_compact_tokens], TABS: readonly TrayTab[] = ["turns", K_HS, "advice"], FIDS: readonly FilterTab[] = ["active", "subs", K_AR];
+const DEF_T: [number, number, number] = [30e4, 36e4, 43e4];
+const thrs = (it: SessionItem): [number, number, number] => [num(it.min_compact_tokens) || DEF_T[0], num(it[K_RCT]) || DEF_T[1], num(it.urgent_compact_tokens) || DEF_T[2]];
+const TABS: readonly TrayTab[] = ["overview", K_HS, "turns", "advice"], FIDS: readonly FilterTab[] = ["active", "subs", K_AR];
 
 let viewMode: string = boot?.view === "handoff" ? HC : DB;
 interface CachedSnap { v: number; savedAt: number; data: SnapshotData; }
@@ -419,13 +423,13 @@ let refreshing = false, autoRefresh = true, filterTab: FilterTab = "active", all
 let busyGrantId: string | null = null, errorText = "", canMessage = false, ownerCid = "", copiedId: string | null = null, confirmSendId: string | null = null, microMsg = "";
 let ewmaRttMs: number | null = null, serverMs: number | null = snapshot?.[K_SM] ?? null, pollMs = 1e3, unchangedHits = 0, pollErrors = 0;
 let lastSyncTs = !bootOverridden && boot?.mode === K_SN0 ? now() : 0, lastForceTs = 0, spinTimer: TimerHandle | null = null, showSpinner = false;
-let openRowId: string | null = null, loadingKey = "", subTrayRev = 0, bnrPri = false, mountedMode = "", ui: { he: HTMLElement | null } | null = null, lastHandoffSig = "";
+let openRowId: string | null = null, loadingKey = "", subTrayRev = 0, bnrPri = false, mountedMode = "", ui: { he: HTMLElement | null } | null = null, lastHandoffSig = "", attentionOnly = false;
 let settingsOpen = false, settingsSaving = false, settingsSig = "";
-let themePref: ThemePreference = parseTheme(snapshot?.[K_US]?.[K_TH] ?? (boot as { theme?: unknown } | null)?.theme), lastHostTheme: "light" | "dark" = parseHostTheme(snapshot?.[K_US]?.[K_LHT] ?? (boot as { lastHostTheme?: unknown } | null)?.lastHostTheme), themeLocked = 0, themeSeq = 0;
-const openTrays = new Map<string, TrayTab>(), cTurns = new Map<string, TurnsPayload>(), cHot = new Map<string, HotspotsPayload>(), cDist = new Map<string, DistillPayload>(), cAdv = new Map<string, AdvicePayload>(), attemptedGrants = new Set<string>(), rowNodes = new Map<string, RowEntry>(), pinNodes = new Map<string, RowEntry>(), heroChipNodes = new Map<string, HeroChipEntry>();
-const trayMap: Record<TrayTab, Map<string, unknown>> = { turns: cTurns, hotspots: cHot, advice: cAdv };
+let themePref: ThemePreference = parseTheme(snapshot?.[K_US]?.[K_TH] ?? (boot as { theme?: unknown } | null)?.theme), lastHostTheme: "light" | "dark" = parseHostTheme(snapshot?.[K_US]?.[K_LHT] ?? (boot as { lastHostTheme?: unknown } | null)?.lastHostTheme), themeLocked = 0, themeSeq = 0, hostThemeLocked = 0, hostThemeSeq = 0;
+const openTrays = new Map<string, TrayTab>(), heroAutoOv = new Set<string>(), preloadedOvRev = new Map<string, string>(), cTurns = new Map<string, TurnsPayload>(), cHot = new Map<string, HotspotsPayload>(), cDist = new Map<string, DistillPayload>(), cAdv = new Map<string, AdvicePayload>(), attemptedGrants = new Set<string>(), rowNodes = new Map<string, RowEntry>(), pinNodes = new Map<string, RowEntry>(), heroChipNodes = new Map<string, HeroChipEntry>();
+const trayMap: Record<"turns" | "hotspots" | "advice", Map<string, unknown>> = { turns: cTurns, hotspots: cHot, advice: cAdv };
 let canCallTools = false, inFlightPoll = false, queuedForce = false, pollSeq = 0, inFlightSeq = 0, pollTimer: TimerHandle | null = null, microTimer: TimerHandle | null = null, copiedTimer: TimerHandle | null = null, autoCmpTimer: TimerHandle | null = null;
-let uDot!: HTMLElement, uSwp!: HTMLElement, uMi!: HTMLElement, uMt!: HTMLElement, uAb!: HTMLElement, uGear!: HTMLElement, uRb!: HTMLElement, uRi!: SVGSVGElement, uB!: BannerState, uSet!: HTMLElement, uThInd!: HTMLElement, uThBtns: HTMLButtonElement[] = [], uH!: HeroState, uF!: FilterState, uGr!: HTMLElement, uPG!: HTMLElement, uPGh!: HTMLElement, uPLs!: HTMLElement, uRG!: HTMLElement, uRGh!: HTMLElement, uLs!: HTMLElement, uCap!: HTMLElement, uEm!: EmptyState, uHl!: HTMLElement;
+let uDot!: HTMLElement, uSwp!: HTMLElement, uMi!: HTMLElement, uMt!: HTMLElement, uAb!: HTMLElement, uGear!: HTMLElement, uRb!: HTMLElement, uRi!: SVGSVGElement, uB!: BannerState, uSet!: HTMLElement, uThInd!: HTMLElement, uThBtns: HTMLButtonElement[] = [], uH!: HeroState, uF!: FilterState, uAtt!: HTMLElement, uAttM!: HTMLElement, uAttB!: HTMLButtonElement, uGr!: HTMLElement, uMain!: HTMLElement, uPG!: HTMLElement, uPGh!: HTMLElement, uPLs!: HTMLElement, uRG!: HTMLElement, uRGh!: HTMLElement, uLs!: HTMLElement, uCap!: HTMLElement, uEm!: EmptyState, uHl!: HTMLElement;
 const pg = (): PendingGrant | undefined => snapshot?.[K_PG], cancelAutoCmp = (): void => { if (autoCmpTimer !== null) { ct(autoCmpTimer); autoCmpTimer = null; } };
 
 const callTool = <T = ToolCallResult>(name: string, args: Record<string, unknown>, opts?: ToolCallOptions): Promise<T> => bridge.callServerTool<T>({ name, arguments: args }, opts);
@@ -467,12 +471,25 @@ const canDirectMsg = (it: SessionItem | null | undefined): boolean => !!(it && !
 const getCold = ({ cold_cache_breakdown: c, mid_loop_breakdown: mb, turn_start_cold_count: t, mid_loop_cold_count: m, post_compact_cold_count: p }: SessionItem): { t: number; m: number; p: number; s: number; r: number; w: number } =>
   ({ t: num(c?.turn_start_cold ?? t), m: num(c?.[K_MLC] ?? m), p: num(c?.[K_PCC] ?? p), s: num(mb?.slow_turn_self_expiry), r: num(mb?.replica_spillover), w: num(mb?.model_switch_cold) });
 
+const isLowCache = (it: SessionItem): boolean => num(it.turns) > 0 && it.cache_hit_rate != null && num(it.cache_hit_rate) < 75;
+const getTriage = (it: SessionItem) => {
+  const lvl = safeLvl(it.level), ctx = num(it[K_LCT]), [w, cmp, crit] = thrs(it), lowCache = isLowCache(it);
+  const tier: "critical" | "compact" | "warn" | "ok" = ctx >= crit || lvl === "critical" ? "critical" : ctx >= cmp || it[K_SC] ? "compact" : ctx >= w || lvl === "warn" ? "warn" : "ok";
+  const tone: LevelTone = tier === "critical" ? "er" : tier === "compact" || tier === "warn" ? "wn" : "ok";
+  const gap = M.max(0, cmp - ctx), over = M.max(0, ctx - cmp), overCrit = M.max(0, ctx - crit);
+  const pill = it.just_compacted ? tr("Compacted|已压缩") : tier === "critical" ? tr("Critical · Compact now|临界 · 立即压缩") : tier === "compact" ? tr("Recommend compact|建议精简压缩") : tier === "warn" ? tr("Watch · Near warn|关注 · 接近预警") : tr("Healthy|健康");
+  const verdict = tier === "critical"
+    ? (isZh() ? `已达 ${fmtK(crit)} 临界压缩线（超出 ${fmtK(overCrit)}）：请先保存接续或热点笔记并立即执行 /compact。` : `Reached ${fmtK(crit)} critical line (over by ${fmtK(overCrit)}): save handoff or hotspots and run /compact now.`)
+    : tier === "compact"
+      ? (isZh() ? `已超 ${fmtK(cmp)} 建议压缩线 ${fmtK(over)}：请查看高占比热点或切换「接续」后执行 /compact。` : `Exceeded ${fmtK(cmp)} compact threshold by ${fmtK(over)}: inspect hotspots or prepare handoff before /compact.`)
+      : tier === "warn"
+        ? (isZh() ? `已接近预警区间（超 ${fmtK(w)} 预警线，距 ${fmtK(cmp)} 建议压缩线尚余 ${fmtK(gap)}），建议收尾或留意高占比热点。` : `Approaching compact line (above ${fmtK(w)} warn mark, ${fmtK(gap)} left to ${fmtK(cmp)}) — wrap up or check hotspots.`)
+        : (isZh() ? `当前处于健康工作记忆区（距 ${fmtK(cmp)} 建议压缩线尚有 ${fmtK(gap)}），无需压缩。` : `Healthy working memory (${fmtK(gap)} below ${fmtK(cmp)} compact line) — no compaction needed.`);
+  return { warn: w, cmp, crit, ctx, tier, tone, pill, verdict, lowCache, needsAttention: tier !== "ok" || lowCache, gap, over };
+};
 const getVerdict = (it: SessionItem): { cls: string; text: string } => {
-  const lvl = safeLvl(it.level);
-  if (it.just_compacted) return { cls: "in", text: tr("Compacted|已压缩") };
-  if (it[K_SC] || lvl === "critical") return { cls: lvl === "critical" ? "er" : "wn", text: L(18) };
-  const ctx = num(it[K_LCT]);
-  return ctx >= (num(it.min_compact_tokens) || DEF_T[0]) * .72 || (ctx >= 12e4 && getCold(it).m > 0) ? { cls: "wn", text: tr("Notes ready|可存要点") } : { cls: "ok", text: "" };
+  const tg = getTriage(it);
+  return { cls: it.just_compacted ? "in" : tg.tone, text: tg.pill };
 };
 
 const DOT_CLS: Record<string, string> = { running: "run", waiting: "wait", error: "err", ready: "idle" };
@@ -488,7 +505,7 @@ const coldKind = (t: TurnItem): string => { const k = t.cold_cache_kind, sr = t.
 const mkB = (c: string, a: string, tx: DomChild, id?: string, ex?: Record<string, string | number | boolean | null | undefined>): HTMLButtonElement => bt(`bt${c ? ` ${c}` : ""}`, a, tx, id, ex), pc0 = (p: boolean): string => `${p ? "p" : "s"} ${CM}`, idTxt = (id: string, cmp?: boolean | number): string => copiedId === id ? L(1) : cmp ? L(11) : shortId(id);
 const mkId = (id: string | undefined, cmp?: boolean | number): HTMLButtonElement | null => id ? bt(`id${copiedId === id ? " ok" : ""}`, "ci", idTxt(id, cmp), id, { title: id }) : null;
 const mkSw = (lbl = ""): HTMLButtonElement => bt(`sw ${CM}${allowAutoHandoff ? " on" : ""}`, "aho", [sp("tk", sp("th")), sp("", lbl)], "", { role: "switch", "aria-checked": S(allowAutoHandoff), title: L(7) });
-const mkSeg = (fn: (i: number) => HTMLButtonElement): [HTMLDivElement, HTMLSpanElement, HTMLButtonElement[]] => { const sth = sp("sth"), bs = [0, 1, 2].map(fn); return [h("div", "sg ct0", { role: "tablist" }, sth, ...bs), sth, bs]; };
+const mkSeg = (fn: (i: number) => HTMLButtonElement, n = 3): [HTMLDivElement, HTMLSpanElement, HTMLButtonElement[]] => { const sth = sp("sth"), bs = Array.from({ length: n }, (_, i) => fn(i)); return [h("div", `sg${n === 4 ? " sg4" : ""} ct0`, { role: "tablist" }, sth, ...bs), sth, bs]; };
 const wr = (l: string, v: string | undefined): HTMLDivElement | "" | undefined => v && dv("wr", `${tr(l)} ${v}`);
 const relayNotes = (g: PendingGrant, sl?: string): HTMLElement[] => [g[K_HCID] && dv("ac", sp("", tr("New chat:|新会话：")), mkId(g[K_HCID])), wr("Keep:|保留：", g.preserve_points), wr("Next:|下一步：", g.resume_task), wr("Notes:|要点：", sl)].filter((x): x is HTMLDivElement => Boolean(x));
 const relayBtns = (g: PendingGrant, isIn: boolean, canC: boolean, canN: boolean, id?: string): HTMLButtonElement[] => {
@@ -511,6 +528,27 @@ const buildSubTray = (it: SessionItem): HTMLDivElement | null => {
   const cid = it.id, tab = openTrays.get(cid), msg = (s: string): HTMLDivElement => dv("bx", dv("t2", s));
   if (!tab) return null;
   if (loadingKey === `${tab}:${cid}`) return msg(L(0));
+  if (tab === "overview") {
+    const tg = getTriage(it), ts = cTurns.get(cid)?.turns || [], hs = cHot.get(cid)?.[K_HS] || [];
+    const delta = ts.length >= 2 ? num(ts[0]?.[K_CT]) - num(ts[1]?.[K_CT]) : null;
+    const deltaTxt = delta !== null ? `${delta >= 0 ? "+" : ""}${fmtK(delta)}` : tr("stable|平稳");
+    const sigBox = dv("ovs", [
+      [tr("Current / Peak|当前 / 峰值"), fmtK(tg.ctx), `${tr("Peak|峰值")} ${fmtK(it.peak_context_tokens || tg.ctx)} · ${deltaTxt}`],
+      [tr("Cache & Misses|缓存效率与失配"), `${fx(it.cache_hit_rate, 1)}%`, `${num(it.cold_cache_count)} ${tr("misses|次失配")}`],
+      [tr("Cost & Subagents|费用与子代理"), fmtMoney(it.cost_usd, it.cost_cny, 2, it[K_PK]), `${num(it.turns || ts.length)} ${tr("turns|轮")} · ${subTxt(num(it[K_RSC] || it[K_SA]?.length))}`],
+      [tr("To Compact Line|距建议压缩线"), tg.ctx >= tg.cmp ? (isZh() ? `已超 ${fmtK(tg.over)}` : `Over ${fmtK(tg.over)}`) : (isZh() ? `剩余 ${fmtK(tg.gap)}` : `${fmtK(tg.gap)} left`), `${tr("Compact|建议压缩")} ${fmtK(tg.cmp)}`],
+    ].map(([lb, v, sub]) => dv("pl", sp("kl", lb), sp("m b e", v), sp("m s t2 e", sub))));
+    const mxD = M.max(1, ...hs.map((x) => num(x.delta_tokens)));
+    const hsList = hs.length
+      ? hs.slice(0, 3).map((x) => { const dl = num(x.delta_tokens), r = dl / mxD; return h("div", "r g8", { title: fmtK(x.context_after) }, sp("m s b k", `#${num(x.turn)}`), sp("f e t2", `s${num(x.step_idx)} · ${x.cause || "—"}`), sp("ht", h("span", `bf${r >= .85 ? " er" : r >= .6 ? " wn" : ""}`, { s: `width:${M.max(8, rd(r * 100))}%` })), sp("m s b cx", `+${fmtK(dl)}`)); })
+      : [dv("t2 s", tr("No hotspots recorded|暂无高占比热点"))];
+    const trList = ts.length
+      ? ts.slice(0, 3).map((t) => dv("r jb g6", sp("m s", `#${num(t.turn)} ${fmtClock(t.time_iso)}`), sp("m s t2", `${fmtK(t[K_CT])} · ${fx(t.cache_hit_rate)}%`), sp(`bd ${t.is_cold_cache ? "er" : "ok"}`, `${fmtMs(t.ttft_ms)} · ${fmtMoney(t.cost_usd, t.cost_cny, 2, it[K_PK])}`)))
+      : [dv("t2 s", tr("No recent turns|暂无近期轮次"))];
+    const colL = dv("c g6", dv("kl", tr("Top Context Hotspots|高占比上下文热点")), ...hsList, mkB("s", `t-${K_HS}`, tr("Distill hotspots|精简热点"), cid));
+    const colR = dv("c g6", dv("kl", tr("Recent Turns|近期轮次")), ...trList, mkB(tg.tone !== "ok" ? "p" : "s", "t-advice", tr("Prepare handoff|接续 / 压缩"), cid));
+    return dv("bx g8", sigBox, dv("ovg", colL, colR));
+  }
   const rawD = trayMap[tab].get(cid), nd = tr("No data|暂无数据");
   if (tab === "turns") {
     const d = rawD as TurnsPayload | undefined;
@@ -544,22 +582,25 @@ const buildSubTray = (it: SessionItem): HTMLDivElement | null => {
 
 const getLim = (it: SessionItem): number => num(it.context_limit || snapshot?.thresholds?.max) || 512e3;
 const mountDetailBlock = (): DetailBlock => {
-  const hn = dv("hn", "0%"), hs = dv("m s t3"), gf = dv("bf"), tks = [sp("gk"), sp("gk"), sp("gk er")];
+  const hn = dv("hn", "0%"), hs = dv("m s t3"), gf = dv("bf"), tks = [sp("gk warn"), sp("gk cmp"), sp("gk crit")];
   const gt = h("div", "gt", { role: "progressbar", "aria-valuemin": 0, "aria-valuemax": 100 }, gf, ...tks);
-  const g1 = sp("e"), g2 = sp("k"), kf = dv("bf"), k1 = sp("e"), k2 = sp("m k");
+  const g1 = sp("e"), g2 = sp("k"), tkl = dv("tkl"), kf = dv("bf"), k1 = sp("e"), k2 = sp("m k"), ovd = dv("ovd");
   const ws: PillTuple[] = [0, 1, 2].map(() => { const a = sp("kl"), b = sp("m b e"), c = sp("m s t2 e"); return [dv("pl", a, b, c), a, b, c]; });
-  const tm = hdv("t2 wr"), wn = hdv("bnr wr"), [sg, sth, tbs] = mkSeg((i) => bt("sb", `t-${TABS[i]}`, "")), trE = hdv(), ft = hdv("ac je bt0 abg");
-  return [dv("dl", dv("hb", dv("c hl k", hn, hs), dv("f c g6", dv("c g4", gt, dv("jb s t3", g1, g2)), dv("c g4", dv("kt", kf), dv("jb s t2", k1, k2)))), dv("pls", ws[0][0], ws[1][0], ws[2][0]), tm, wn, sg, trE, ft), hn, hs, gt, gf, tks, g1, g2, kf, k1, k2, ws, tm, wn, sth, tbs, trE, ft, "", ""];
+  const tm = hdv("t2 wr"), wn = hdv("bnr wr"), [sg, sth, tbs] = mkSeg((i) => bt("sb", `t-${TABS[i]}`, ""), 4), trE = hdv(), ft = hdv("ac je bt0 abg");
+  return [dv("dl", dv("hb", dv("c hl k", hn, hs), dv("f c g6", dv("c g4", gt, dv("jb s t3", g1, g2), tkl), dv("c g4", dv("kt", kf), dv("jb s t2", k1, k2)))), ovd, dv("pls", ws[0][0], ws[1][0], ws[2][0]), tm, wn, sg, trE, ft), hn, hs, gt, gf, tks, g1, g2, kf, k1, k2, ws, tm, wn, sth, tbs, trE, ft, "", "", tkl, ovd];
 };
 
 const patchDetailBlock = (d: DetailBlock, it: SessionItem, showId: boolean, isHero = false): void => {
   const cid = it.id || "", lvl = safeLvl(it.level), rs = num(it[K_RSC]), pk = it[K_PK], m0 = (a: keyof SessionItem, b: keyof SessionItem): number => num(it[a]) || num(it[b]);
   const lim = getLim(it), ctx = num(it[K_LCT]), ck = fmtK(ctx), ckc = num(it.checkpoint_count);
   const pct = clp((ctx / lim) * 100), cpct = fx(it.context_pct ?? pct, 1), rem = num(it.remaining_context_tokens ?? M.max(0, lim - ctx)), tn = lvlTone(lvl), tc = tn !== "ok" ? ` ${tn}` : "";
-  const [, hn, hs, gt, gf, tks, g1, g2, kf, k1, k2, ws, tm, wn, sth, tbs, trE, ft] = d;
+  const [, hn, hs, gt, gf, tks, g1, g2, kf, k1, k2, ws, tm, wn, sth, tbs, trE, ft, , , tkl, ovd] = d;
   setTxt(hn, `${cpct}%`); setCls(hn, `hn${tc}`); setTxt(hs, `${ck} / ${fmtK(lim)}`);
   ar(gt, "label", L(28)); ar(gt, "valuenow", rd(pct)); setCls(gf, `bf${tc}`); gf.style.width = `${fx(pct, 1)}%`;
-  thrs(it).forEach((v, i) => { const n = num(v) || DEF_T[i]; tks[i].style.left = `${fx(M.min(100, (n / lim) * 100), 1)}%`; tks[i].title = `${(n / 1e3) | 0}k`; });
+  const ts = thrs(it), tg = getTriage(it);
+  ts.forEach((n, i) => { tks[i].style.left = `${fx(M.min(100, (n / lim) * 100), 1)}%`; tks[i].title = `${(n / 1e3) | 0}k`; });
+  setTxt(tkl, `${tr("Warn|预警")} ${fmtK(ts[0])} · ${tr("Compact|建议压缩")} ${fmtK(ts[1])} · ${tr("Critical|临界")} ${fmtK(ts[2])}`);
+  setCls(ovd, `ovd ${tg.tone}`); setTxt(ovd, tg.verdict);
   setTxt(g1, isZh() ? `剩 ${fmtK(rem)}` : `${fmtK(rem)} left`);
   const jc = !!it.just_compacted, kb = jc && num(it.compact_summary_kb) > 0 ? `~${fx(it.compact_summary_kb, 1)} KB` : "", pc = it.pre_compact_tokens;
   setTxt(g2, jc && (pc || kb) ? jDot(pc ? `${tr("Before compact|压缩前")} ${fmtK(pc)}` : "", kb) : `${num(it.turns)} ${tr("turns|轮")}`);
@@ -585,9 +626,10 @@ const patchDetailBlock = (d: DetailBlock, it: SessionItem, showId: boolean, isHe
 
   const cur = openTrays.get(cid), ti = cur ? TABS.indexOf(cur) : -1;
   hd(sth, ti < 0); if (ti >= 0) sth.style.transform = `translateX(${ti * 100}%)`;
-  [tr("Turns|轮次"), L(41), L(42)].forEach((lb, i) => { setTxt(tbs[i], lb); tbs[i].dataset.i = cid; cl(tbs[i], "on", cur === TABS[i]); ar(tbs[i], "selected", S(cur === TABS[i])); });
+  [tr("Overview|概览与诊断"), L(41), tr("Turns|逐轮"), L(42)].forEach((lb, i) => { setTxt(tbs[i], lb); tbs[i].dataset.i = cid; cl(tbs[i], "on", cur === TABS[i]); ar(tbs[i], "selected", S(cur === TABS[i])); });
 
-  const tSig = cur ? S([lang, cid, cur, loadingKey, subTrayRev, rs, allowAutoHandoff, canMessage, bnrPri]) : "";
+  const ovSig = cur === "overview" ? S([ctx, it.peak_context_tokens, it.cache_hit_rate, it.cold_cache_count, it.cost_usd, it.turns, tg.cmp]) : "";
+  const tSig = cur ? S([lang, cid, cur, loadingKey, subTrayRev, rs, allowAutoHandoff, canMessage, bnrPri, ovSig]) : "";
   if (tSig !== d[18]) { d[18] = tSig; hd(trE, !cur); setCh(trE, cur ? [buildSubTray(it)] : []); }
   const dm = canDirectMsg(it), fSig = S([lang, cid, lvl, !!it[K_SC], jc, !!it[K_IS], dm, confirmSendId === cid, showId, copiedId === cid, bnrPri, isHero]);
   if (fSig !== d[19]) {
@@ -635,8 +677,10 @@ const ensureDashboardMount = (root: HTMLElement): void => {
   const [sg, sth, tabs] = mkSeg((i) => bt("sb", "tab", "", FIDS[i], { role: "tab" })), sw = mkSw(""), br = hdv("jb w", sg, sw);
   uF = [br, sg, sth, tabs, sw, sw.lastElementChild as HTMLElement];
   [uPG, uPGh, uPLs] = mkG(); [uRG, uRGh, uLs] = mkG(); uCap = hdv("cf"); uRG.appendChild(uCap);
+  uAttM = sp("f"); uAttB = bt("bt s", "att", "");
+  uAtt = hdv("bnr wn r jb w", uAttM, uAttB);
   const emP = dv(""), emB = mkB("s", "ref", L(20)), em = hdv("cd em", mkEmb(0, 1)[0], emP, emB);
-  uEm = [em, emP, emB]; uGr = dv("gd", uPG, uRG); setCh(root, [dv("c sh", hdEl, bnr, uSet, he, br, uGr, em)]); ui = { he };
+  uEm = [em, emP, emB]; uGr = dv("gd", uPG, uRG); uMain = dv("cr-main", dv("c g8 cr-side", br, uAtt, uGr), he); setCh(root, [dv("c sh", hdEl, bnr, uSet, uMain, em)]); ui = { he };
 };
 
 const ensureHandoffMount = (root: HTMLElement): void => { if (mountedMode === HC && ui) return; clearMaps(); lastHandoffSig = ""; mountedMode = HC; uHl = dv(""); setCh(root, [h("div", "c sh", { s: "padding:4px" }, uHl)]); ui = { he: null }; };
@@ -677,7 +721,8 @@ const patchSettingsDrawer = (): void => {
   hd(uSet, !settingsOpen); cl(uGear, "on", settingsOpen); ar(uGear, "label", L(31)); ar(uGear, "expanded", S(settingsOpen));
   if (!settingsOpen) return;
   const u = snapshot?.[K_US] || {}, spath = snapshot?.settings_path || "", serr = snapshot?.settings_error || "";
-  const sig = S([lang, settingsSaving, spath, serr, JSON.stringify(u), allowAutoHandoff, canCallTools]);
+  const { [K_TH]: _t, [K_LHT]: _l, ...uForm } = u;
+  const sig = S([lang, settingsSaving, spath, serr, JSON.stringify(uForm), allowAutoHandoff, canCallTools]);
   if (sig === settingsSig) { syncThemeUi(); return; }
   settingsSig = sig;
   const fd = (l: string, c: HTMLElement): HTMLLabelElement => h("label", "sf", 0, sp("s t2", tr(l)), c), dOpt = (v: number): [number, string] => [v, v < 0 ? tr("Paused|暂停") : v ? fmtDur(v) : L(37)], z = isZh();
@@ -702,7 +747,7 @@ const patchSettingsDrawer = (): void => {
 };
 
 const createRowEntry = (cid: string): RowEntry => {
-  const cs = [sp("t3 s k", "▸"), dt0(), hb("ac"), hb("t3"), sp("rt e"), hb(), hb(), sp("cx"), sp("ag")];
+  const cs = [sp("t3 s k", "▸"), dt0(), hb("ac"), hb("t3"), sp("rt e"), hb(), hb(), hb("wn"), sp("cx"), sp("ag")];
   const r = h("div", "rw", { role: "button", tabindex: 0, "data-a": "row", "data-i": cid }, ...cs), trB = hdv("ty");
   return [h("div", "it", { "data-i": cid }, r, trB), r, cs, trB, null];
 };
@@ -711,12 +756,12 @@ const patchRowList = (box: HTMLElement | null | undefined, items: Array<[Session
   if (!box) return;
   hd(box, !items.length);
   reconcile(box, map, items, ([it]) => it.id, createRowEntry, (rec, [it, isSub]) => {
-    const [, r, [c, d, p, sb, t, pEl, vEl, x, a], trB] = rec, cid = it.id, lvl = safeLvl(it.level), tn = lvlTone(lvl), open = openRowId === cid, v = getVerdict(it), pb = getLivePhaseBadge(it);
+    const [, r, [c, d, p, sb, t, pEl, vEl, lcEl, x, a], trB] = rec, cid = it.id, lvl = safeLvl(it.level), tn = lvlTone(lvl), open = openRowId === cid, v = getVerdict(it), pb = getLivePhaseBadge(it);
     setCls(r, `rw${isSub ? " sub" : ""}${lvlCls(lvl)}`); ar(r, "expanded", S(open));
     setTxt(c, open ? "▾" : "▸"); setCls(d, `dt ${getLiveDot(it)}`); patchBdg(pEl, pb?.cls || "", pb?.text || "");
     patchBdg(p, "ac", !isSub && it.pinned ? L(25) : ""); patchBdg(sb, "t3", isSub ? L(it.is_side_question ? 30 : 29) : "");
     setTxt(t, it.title); t.title = `${it.title} (${cid})`;
-    patchBdg(vEl, v.cls, v.text); setCls(x, `cx${tn !== "ok" ? ` ${tn}` : ""}`);
+    patchBdg(vEl, v.cls, v.text); patchBdg(lcEl, "wn", isLowCache(it) ? tr("Low cache|缓存偏低") : ""); setCls(x, `cx${tn !== "ok" ? ` ${tn}` : ""}`);
     setTxt(x, fmtK(it[K_LCT])); setTxt(a, fmtAge(it.sidebar_sort_ts || it.effective_last_active_ts || it.last_active_ts));
     patchOpen(trB, rec, 4, open ? it : null);
   });
@@ -738,6 +783,7 @@ const patchHeroSlot = (hero: SessionItem | null, heroSubs: SessionItem[] = [], c
   const [he, hDt, hTt, hMd, hPh, hCw, hVd, hId, hBlk] = uH;
   if (!hero) { hd(he, 1); return patchHeroDock([]); }
   const cid = hero.id || "", lvl = safeLvl(hero.level), v = getVerdict(hero), pb = getLivePhaseBadge(hero);
+  if (cid && !heroAutoOv.has(cid)) { heroAutoOv.add(cid); if (!openTrays.has(cid)) openTrays.set(cid, "overview"); }
   hd(he, 0); ar(he, "label", tr("Current session|当前会话")); setCls(he, `cd hero${lvlCls(lvl)}`);
   setCls(hDt, `dt ${getLiveDot(hero)}`); patchBdg(hPh, pb?.cls || "", pb?.text || ""); setTxt(hTt, hero.title); hTt.title = `${hero.title} (${cid})`;
   patchBdg(hMd, "t3", hero.model_short || hero.model_display);
@@ -775,7 +821,7 @@ const render = (): void => {
   hd(uSwp, !(loadingInitial || (refreshing && !snap)));
 
   patchBannerSlot(); patchSettingsDrawer();
-  if (!snap) { setCls(uDot, `dt ${errorText ? "err" : "idle"}`); hdA(ui?.he, br, uPG, uRG); hd(em, 0); setTxt(emP, L(loadingInitial ? 0 : 24)); setTxt(emB, L(20)); hd(emB, loadingInitial); return; }
+  if (!snap) { setCls(uDot, `dt ${errorText ? "err" : "idle"}`); hdA(ui?.he, br, uAtt, uPG, uRG); hd(em, 0); setTxt(emP, L(loadingInitial ? 0 : 24)); setTxt(emB, L(20)); hd(emB, loadingInitial); return; }
 
   const s = snap.summary || {}, mains = snap.sessions || [], isAct = filterTab === "active", showSubs = filterTab === "subs", isArch = filterTab === K_AR;
   const hero = isAct ? getHero() : null, heroSubs = hero ? (hero[K_SA] || []).filter((x) => x[K_ACT]) : [], cwN = num(s.active_carbon_count);
@@ -793,20 +839,34 @@ const render = (): void => {
   if (!isArch) pushS(orpItems, snap.orphan_subagents);
 
   patchHeroSlot(hero, heroSubs, cwN, !!(s.carbon_concurrency_warning && cwN >= 3));
+  cl(uMain, "no-hero", !hero);
   hd(br, 0); ar(sg, "label", tr("Filter|筛选")); sth.style.transform = `translateX(${M.max(0, FIDS.indexOf(filterTab)) * 100}%)`;
   const subTot = s.total_subagent_count ?? num(s.shown_subagent_count) + num(s.history_subagents_hidden_count), archTot = s.total_archived_count ?? (arN || s.archived_hidden_count);
   const cnts = [s.total_main_count ?? (arN ? mains.length - arN : s.shown_main_count), subTot, archTot];
   ["Sessions|会话", "Subagents|子代理", "Archived|已归档"].forEach((lb, i) => { const k = num(cnts[i]), on = filterTab === FIDS[i]; setTxt(tabs[i], `${tr(lb)}${k ? ` (${k})` : ""}`); cl(tabs[i], "on", on); ar(tabs[i], "selected", S(on)); });
   cl(sw, "on", allowAutoHandoff); ar(sw, "checked", S(allowAutoHandoff)); sw.title = L(7); setTxt(swL, L(6));
 
-  const split = isAct && pinCnt > 0 && recCnt > 0, all = split ? [...recItems, ...orpItems] : [...pinItems, ...recItems, ...orpItems];
+  const attRows = [...pinItems, ...recItems, ...orpItems].filter(([it, isSub]) => !isSub && getTriage(it).needsAttention);
+  if (!attRows.length && attentionOnly) attentionOnly = false;
+  hd(uAtt, !attRows.length);
+  if (attRows.length) {
+    const n = attRows.length;
+    setTxt(uAttM, isZh() ? `${n} 个会话需关注或建议压缩` : `${n} session${n === 1 ? "" : "s"} need attention or compaction`);
+    setTxt(uAttB, attentionOnly ? tr("Show all|显示全部") : isZh() ? `仅看需关注 (${n})` : `Needs attention (${n})`);
+    cl(uAttB, "att-on", attentionOnly);
+  }
+  const fPin = attentionOnly ? pinItems.filter(([it]) => getTriage(it).needsAttention) : pinItems;
+  const fRec = attentionOnly ? recItems.filter(([it]) => getTriage(it).needsAttention) : recItems;
+  const fOrp = attentionOnly ? orpItems.filter(([it]) => getTriage(it).needsAttention) : orpItems;
+  const fPinMains = fPin.filter(([, isSub]) => !isSub).length, fRecMains = fRec.filter(([, isSub]) => !isSub).length;
+  const split = isAct && fPinMains > 0 && fRecMains > 0, all = split ? [...fRec, ...fOrp] : [...fPin, ...fRec, ...fOrp];
   cl(uGr, "s2", split);
-  hd(uPG, !split); hd(uPGh, !split); if (split) setTxt(uPGh, `${L(25)} · ${pinCnt}`); patchRowList(uPLs, split ? pinItems : [], pinNodes);
-  hd(uRG, !all.length); hd(uRGh, !split); if (split) setTxt(uRGh, `${L(26)} · ${recCnt}`); patchSessionList(all);
+  hd(uPG, !split); hd(uPGh, !split); if (split) setTxt(uPGh, `${L(25)} · ${fPinMains}`); patchRowList(uPLs, split ? fPin : [], pinNodes);
+  hd(uRG, !all.length); hd(uRGh, !split); if (split) setTxt(uRGh, `${L(26)} · ${fRecMains}`); patchSessionList(all);
   const capShown = showSubs ? num(s.shown_subagent_count) : isArch ? arN : 0, capTotal = num(showSubs ? subTot : isArch ? archTot : 0);
   hd(uCap, !(capTotal > capShown && capShown > 0));
   if (capTotal > capShown && capShown > 0) setTxt(uCap, isZh() ? `显示最近 ${capShown} 个，共 ${capTotal} 个` : `Showing latest ${capShown} of ${capTotal}`);
-  hd(em, hero || pinItems.length || all.length);
+  hd(em, hero || fPin.length || all.length);
   if (!em.hidden) { setTxt(emP, [L(24), tr("No subagents|暂无子代理"), tr("Nothing archived|暂无归档")][FIDS.indexOf(filterTab)]); setTxt(emB, L(20)); hd(emB, 0); }
 };
 
@@ -886,7 +946,7 @@ function applySnapshot(snap: SnapshotData, persist = true): void {
   if (typeof snap[K_ST]?.[K_AAH] === "boolean") allowAutoHandoff = snap[K_ST][K_AAH];
   if (!langLocked && snap[K_ST]?.lang) { const p = parseLoc(snap[K_ST].lang); if (p) DE.lang = lang = p; }
   if (!themeLocked && snap[K_US]?.[K_TH]) { themePref = parseTheme(snap[K_US][K_TH]); bridge.setThemePreference?.(themePref); }
-  if (snap[K_US]?.[K_LHT]) lastHostTheme = parseHostTheme(snap[K_US][K_LHT]);
+  if (!hostThemeLocked && snap[K_US]?.[K_LHT]) lastHostTheme = parseHostTheme(snap[K_US][K_LHT]);
   if (snap[K_DIG]) lastDigest = snap[K_DIG];
   snapshot = snap;
   if (persist && viewMode === DB && snap.mode === K_SN0) {
@@ -945,7 +1005,7 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
         } catch {}
       }
       if (refreshing) finish(); else if (hadErr) render();
-    } else if (sc) { applySnapshot(sc); loadingInitial = false; errorText = ""; finish(); }
+    } else if (sc) { applySnapshot(sc); loadingInitial = false; errorText = ""; finish(); if (typeof maybePreloadHeroOverview === "function") maybePreloadHeroOverview(); }
   } catch (err: unknown) {
     if (seq !== pollSeq) return;
     pollErrors += 1; errorText = `${(err as { message?: unknown } | null)?.message || err}`; ct(spinTimer); showSpinner = false; refreshing = false; render();
@@ -954,12 +1014,57 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
 
 const ERT = { estimated_remaining_turns: 12 };
 const withBusy = async (key: string, fn: () => Promise<void>): Promise<void> => { if (!canCallTools) return; loadingKey = key; render(); try { await fn(); } catch { flashMicro(L(27)); } finally { loadingKey = ""; render(); } };
+const overviewSeq = new Map<string, number>();
+const fetchOverviewDatasets = async (cid: string): Promise<boolean> => {
+  const seq = (overviewSeq.get(cid) ?? 0) + 1;
+  overviewSeq.set(cid, seq);
+  const [tSettled, hSettled] = await Promise.allSettled([
+    callTool(`${K_PF}turns`, { [K_CID]: cid, limit: 24 }),
+    callTool(`${K_PF}${K_HS}`, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
+  ]);
+  if (overviewSeq.get(cid) !== seq) return false;
+  let changed = false;
+  if (tSettled.status === "fulfilled" && !tSettled.value?.[K_ERR] && tSettled.value?.[K_SC2]) {
+    cTurns.set(cid, tSettled.value[K_SC2] as TurnsPayload);
+    changed = true;
+  }
+  if (hSettled.status === "fulfilled" && !hSettled.value?.[K_ERR] && hSettled.value?.[K_SC2]) {
+    cHot.set(cid, hSettled.value[K_SC2] as HotspotsPayload);
+    changed = true;
+  }
+  return changed;
+};
+const preloadOverviewExtras = async (cid: string): Promise<void> => {
+  if (!canCallTools) return;
+  try {
+    if (await fetchOverviewDatasets(cid)) { subTrayRev += 1; render(); }
+  } catch {}
+};
+const maybePreloadHeroOverview = (): void => {
+  if (!canCallTools || viewMode !== DB) return;
+  const h = getHero();
+  if (!h?.id) return;
+  const rev = `${num(h.turns)}:${num(h[K_LCT])}`;
+  if (preloadedOvRev.get(h.id) !== rev) {
+    preloadedOvRev.set(h.id, rev);
+    void preloadOverviewExtras(h.id);
+  }
+};
+const loadTrayData = (cid: string, tab: TrayTab): Promise<void> | void => {
+  if (tab === "overview") {
+    return withBusy(`overview:${cid}`, async () => {
+      await fetchOverviewDatasets(cid);
+      subTrayRev += 1;
+    });
+  }
+  const cfg: Record<"turns" | "hotspots" | "advice", [string, Record<string, unknown>]> = { turns: [`${K_PF}turns`, { limit: 24 }], [K_HS]: [`${K_PF}${K_HS}`, { mode: K_HS, top_k: 5 }], advice: ["radar_prepare_handoff", ERT] };
+  const [m, a] = cfg[tab];
+  return withBusy(`${tab}:${cid}`, async () => { const res = await callTool(m, { [K_CID]: cid, ...a }); if (!res?.[K_ERR] && res?.[K_SC2]) { trayMap[tab].set(cid, res[K_SC2]); subTrayRev += 1; } });
+};
 const openTray = (cid: string, tab: TrayTab): Promise<void> | void => {
   if (openTrays.get(cid) === tab) { openTrays.delete(cid); return render(); }
   openTrays.set(cid, tab);
-  const cfg: Record<TrayTab, [string, Record<string, unknown>]> = { turns: [`${K_PF}turns`, { limit: 24 }], [K_HS]: [`${K_PF}${K_HS}`, { mode: K_HS, top_k: 5 }], advice: ["radar_prepare_handoff", ERT] };
-  const [m, a] = cfg[tab];
-  return withBusy(`${tab}:${cid}`, async () => { const res = await callTool(m, { [K_CID]: cid, ...a }); if (!res?.[K_ERR] && res?.[K_SC2]) { trayMap[tab].set(cid, res[K_SC2]); subTrayRev += 1; } });
+  return loadTrayData(cid, tab);
 };
 const runDistill = (cid: string): Promise<void> | "" => cid && withBusy(`distill:${cid}`, async () => {
   const rec = cHot.get(cid)?.recommended_distill_range, res = await uiAct({ action: "distill_slice", [K_CID]: cid, ...(rec?.length === 2 ? { start_step: rec[0], end_step: rec[1] } : {}) }), sc = res?.[K_SC2] as DistillPayload | undefined;
@@ -1008,13 +1113,43 @@ const ACT: Record<string, (id: string, ev: MouseEvent) => unknown> = {
   cfg: () => { settingsOpen = !settingsOpen; settingsSig = ""; render(); },
   thm: (id) => {
     const next = parseTheme(id);
+    const revert = (): void => {
+      const accepted = parseTheme(snapshot?.[K_US]?.[K_TH]);
+      themePref = accepted;
+      bridge.setThemePreference?.(accepted);
+      syncThemeUi();
+      flashMicro(L(35));
+    };
     themePref = next; bridge.setThemePreference?.(next); syncThemeUi();
     if (!canCallTools) return;
     const g = ++themeSeq; themeLocked = g;
-    void uiAct({ action: K_SP, [K_TH]: next }).then((r) => { const sc = r?.[K_SC2] as SetPrefsPayload | undefined; if (sc?.[K_US] && snapshot) Object.assign(snapshot, sc); }).catch(() => {}).finally(() => { if (themeLocked === g) themeLocked = 0; });
+    void uiAct({ action: K_SP, [K_TH]: next }).then((r) => {
+      const sc = r?.[K_SC2] as SetPrefsPayload | undefined;
+      if (r?.[K_ERR] || !sc?.[K_US]) {
+        if (themeSeq === g) revert();
+        return;
+      }
+      if (snapshot) {
+        const curUs = snapshot[K_US] || (snapshot[K_US] = {});
+        curUs[K_TH] = sc[K_US][K_TH] ?? next;
+      }
+    }).catch(() => {
+      if (themeSeq === g) revert();
+    }).finally(() => { if (themeLocked === g) themeLocked = 0; });
   },
+  att: () => { attentionOnly = !attentionOnly; render(); },
   svs: saveSettings, csp: (p) => p && copyText(p, L(1)), tab: (id) => id && setFilterTab(id as FilterTab),
-  aho: toggleAutoHandoff, row: (id) => { if (id) { openRowId = openRowId === id ? null : id; render(); } },
+  aho: toggleAutoHandoff, row: (id) => {
+    if (!id) return;
+    openRowId = openRowId === id ? null : id;
+    if (openRowId) {
+      if (!openTrays.has(id)) openTrays.set(id, "overview");
+      render();
+      if (openTrays.get(id) === "overview" && (!cTurns.has(id) || !cHot.has(id))) void loadTrayData(id, "overview");
+      return;
+    }
+    render();
+  },
   dst: runDistill, cdp: (id) => ACT.csp(cDist.get(id)?.[K_SN] || "", {} as MouseEvent),
   up: (id) => prepareOrLaunch(id, false), ul: (id) => prepareOrLaunch(id, true),
   dis: (id) => { if (!id) { errorText = ""; return render(); } cancelAutoCmp(); if (snapshot && pg()?.[K_GID] === id) { delete snapshot[K_PG]; render(); } recAct("dismiss_grant", id, {}); },
@@ -1088,7 +1223,7 @@ bridge.ontoolresult = (result) => {
   } else if (sc && m === K_SN0) {
     viewMode = DB; loadingInitial = false; errorText = ""; lastSyncTs = now(); ++pollSeq;
     if (sc[K_SM] !== undefined) serverMs = M.max(0, rd(num(sc[K_SM])));
-    scheduleNextPoll(); if (!(sc.unchanged || (sc[K_DIG] && sc[K_DIG] === lastDigest && snapshot))) { applySnapshot(sc); render(); }
+    scheduleNextPoll(); if (!(sc.unchanged || (sc[K_DIG] && sc[K_DIG] === lastDigest && snapshot))) { applySnapshot(sc); render(); maybePreloadHeroOverview(); }
   }
 };
 
@@ -1097,7 +1232,12 @@ const persistHostTheme = (ht: "light" | "dark"): void => {
   if (!canCallTools || ht === lastHostTheme) return;
   const prev = lastHostTheme;
   lastHostTheme = ht;
-  void uiAct({ action: K_SP, [K_LHT]: ht }).then((r) => { if (r?.[K_ERR] && lastHostTheme === ht) lastHostTheme = prev; }).catch(() => { if (lastHostTheme === ht) lastHostTheme = prev; });
+  const g = ++hostThemeSeq;
+  hostThemeLocked = g;
+  void uiAct({ action: K_SP, [K_LHT]: ht })
+    .then((r) => { if (r?.[K_ERR] && hostThemeSeq === g) lastHostTheme = prev; })
+    .catch(() => { if (hostThemeSeq === g) lastHostTheme = prev; })
+    .finally(() => { if (hostThemeLocked === g) hostThemeLocked = 0; });
 };
 bridge.onhostthemechanged = persistHostTheme;
 
@@ -1112,7 +1252,7 @@ const ensureConnected = async (): Promise<boolean> => {
     canMessage = !!caps?.message; canCallTools = !!caps?.serverTools;
     const ht = bridge.getResolvedHostTheme?.(); if (ht) persistHostTheme(ht);
     Object.assign(DE.dataset, { canMsg: S(+canMessage), ct: S(+canCallTools) });
-    errorText = ""; render(); scheduleNextPoll(); kickRelay(); return canCallTools;
+    errorText = ""; render(); scheduleNextPoll(); kickRelay(); maybePreloadHeroOverview(); return canCallTools;
   } catch (err: unknown) { errorText = `${(err as { message?: unknown } | null)?.message || err}`; loadingInitial = false; render(); return false; }
 };
 
@@ -1123,6 +1263,6 @@ const bootPanel = async (): Promise<void> => {
   if (snapshot) applySnapshot(snapshot, false);
   if (!bootOverridden && boot?.mode === K_SN0) saveCachedSnap(boot, typeof boot.bootTs === "number" ? boot.bootTs : now());
   render();
-  if ((await ensureConnected()) && viewMode === DB && !shouldSkipBootRefresh()) void refreshSnapshot(true, false);
+  if ((await ensureConnected()) && viewMode === DB && !shouldSkipBootRefresh()) { await refreshSnapshot(true, false); if (typeof maybePreloadHeroOverview === "function") maybePreloadHeroOverview(); }
 };
 void bootPanel();

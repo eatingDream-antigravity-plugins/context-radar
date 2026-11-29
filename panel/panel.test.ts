@@ -488,7 +488,7 @@ test("non-force periodic poll updates DOM on digest change, skips render on unch
     K_AAH: "allow_auto_handoff", K_ST: "settings", K_PG: "pending_grant", K_DIG: "digest",
     K_AR: "archived", K_SN0: "snapshot", K_PF: "context_radar_", K_SC2: "structuredContent",
     K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at", K_PG2: "pending_grant",
-    K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system", lastHostTheme: "dark", bridge: {},
+    K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
     parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
     parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
     viewMode: "dashboard", canCallTools: true, inFlightPoll: false, queuedForce: false, pollSeq: 0, inFlightSeq: 0,
@@ -1211,7 +1211,7 @@ test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing
       boot: opts.boot,
       HC: "handoff_card", DB: "dashboard", K_SN0: "snapshot", K_DIG: "digest", K_PG: "pending_grant",
       K_ST: "settings", K_AAH: "allow_auto_handoff", K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme",
-      themeLocked: true, themePref: "system", lastHostTheme: "dark", bridge: {},
+      themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
       parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
       parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
       DE: { lang: "en" }, langLocked: true, lang: "en",
@@ -1350,7 +1350,7 @@ test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing
     ct: () => { cancelledCount += 1; },
     num: (v: unknown) => Number(v) || 0, tr: (e: string) => e, L: (i: number) => `L${i}`, parseLoc: () => "",
     K_AAH: "allow_auto_handoff", K_ST: "settings", K_US: "ui_settings", K_PI: "poll_interval_sec",
-    K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system", lastHostTheme: "dark", bridge: {},
+    K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
     parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
     parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
     K_PG: "pending_grant", K_DIG: "digest", K_AR: "archived", K_SN0: "snapshot",
@@ -1452,4 +1452,83 @@ test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing
   pendingResolvers.shift()!({ isError: false, structuredContent: { mode: "snapshot", digest: "d-arch", server_ms: 1, sessions: [] } });
   await new Promise((r) => setImmediate(r));
   assert.equal(netBox.lastDigest, "d-arch");
+});
+
+test("triage badges, expanded overview tray, responsive 1360px breakpoints, and A11/A12 theme-lock regressions", async () => {
+  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
+  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
+  assert.ok(cssSrc.includes("max-width:960px"), "521-1024px breakpoint must expand to 960px");
+  assert.ok(cssSrc.includes("max-width:1360px"), ">1024px wide PC breakpoint must expand to 1360px");
+  assert.ok(cssSrc.includes(".sg4"), "4-tab sub-tray segmented grid must be styled");
+  assert.ok(viewSrc.includes("hostThemeLocked"), "A12 hostThemeLocked guard must exist");
+  assert.ok(viewSrc.includes("if (r?.[K_ERR] || !sc?.[K_US])"), "A11 set_prefs revert guard must exist");
+
+  const { sandbox } = createRenderSandbox("zh-CN");
+  const wm = { model_short: "Flagship", min_compact_tokens: 260_000, recommend_compact_tokens: 320_000, urgent_compact_tokens: 400_000 };
+  const sHealthy = mkSess("s-ok", "Healthy Chat", {
+    ...wm, is_active: true, latest_context_tokens: 150_000, context_limit: 512_000, context_pct: 29.3, cache_hit_rate: 95.0,
+  });
+  const sWatch = mkSess("s-watch", "Watch Chat", {
+    ...wm, latest_context_tokens: 270_000, context_limit: 512_000, context_pct: 52.7, cache_hit_rate: 88.0,
+  });
+  const sCompact = mkSess("s-cmp", "Compact Chat", {
+    ...wm, latest_context_tokens: 335_000, context_limit: 512_000, context_pct: 65.4, cache_hit_rate: 62.0, cold_cache_count: 5,
+  });
+  const sCrit = mkSess("s-crit", "Critical Chat", {
+    ...wm, level: "critical", latest_context_tokens: 410_000, context_limit: 512_000, context_pct: 80.1, cache_hit_rate: 91.0,
+  });
+
+  sandbox.setSnap({
+    mode: "snapshot",
+    generated_at: "2026-11-29T10:40:00Z",
+    summary: { shown_main_count: 4, running_main_count: 1 },
+    sessions: [sHealthy, sWatch, sCompact, sCrit],
+    orphan_subagents: [],
+  });
+  sandbox.render();
+  const st = sandbox.getState();
+
+  // Hero verdict & tick legend
+  const hBlk = st.uH[8] as MockEl[];
+  assert.ok(hBlk[20].textContent.includes("预警 260.0k") && hBlk[20].textContent.includes("建议压缩 320.0k") && hBlk[20].textContent.includes("临界 400.0k"));
+  assert.ok(hBlk[21].textContent.includes("无需压缩"));
+
+  // Explicit triage badges + low-cache badge on rows
+  const watchRow = st.rowNodes.get("s-watch")!;
+  const cmpRow = st.rowNodes.get("s-cmp")!;
+  const critRow = st.rowNodes.get("s-crit")!;
+  assert.equal(watchRow[2][6].textContent, "关注 · 接近预警");
+  assert.equal(cmpRow[2][6].textContent, "建议精简压缩");
+  assert.equal(cmpRow[2][7].hidden, false);
+  assert.equal(cmpRow[2][7].textContent, "缓存偏低");
+  assert.equal(critRow[2][6].textContent, "临界 · 立即压缩");
+
+  // Overview tray renders signals + top hotspots + recent turns first
+  st.openTrays.set("s-cmp", "overview");
+  st.cTurns.set("s-cmp", {
+    total_turns: 2,
+    turns: [
+      { turn: 2, time_iso: "2026-11-29T10:39:00Z", context_tokens: 335_000, cache_hit_rate: 62, ttft_ms: 900, cost_usd: 0.12, cost_cny: 0.86 },
+      { turn: 1, time_iso: "2026-11-29T10:38:00Z", context_tokens: 300_000, cache_hit_rate: 90, ttft_ms: 600, cost_usd: 0.08, cost_cny: 0.58 },
+    ],
+  });
+  st.cHot.set("s-cmp", {
+    found: true,
+    hotspots: [{ turn: 2, step_idx: 11, delta_tokens: 35_000, context_after: 335_000, cause: "large_diff" }],
+  });
+  const ovEl = sandbox.buildSubTray(sCompact);
+  assert.ok(ovEl.textContent.includes("+35.0k"), "overview must display recent token delta and top hotspot");
+  assert.ok(ovEl.textContent.includes("精简热点") && ovEl.textContent.includes("接续 / 压缩"));
+
+  // Overview tSig invalidates cleanly when session tokens grow in-place
+  sandbox.setOpen("s-cmp");
+  sandbox.render();
+  assert.ok(cmpRow[3].textContent.includes("335.0k"));
+  sandbox.setSnap({
+    mode: "snapshot",
+    summary: { shown_main_count: 4, running_main_count: 1 },
+    sessions: [sHealthy, sWatch, { ...sCompact, latest_context_tokens: 370_000, remaining_context_tokens: 142_000 }, sCrit],
+  });
+  sandbox.render();
+  assert.ok(cmpRow[3].textContent.includes("370.0k"), "Overview sub-tray must refresh when session token count grows");
 });

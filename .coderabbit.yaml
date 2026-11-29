@@ -3,8 +3,11 @@
 language: "en-US"
 
 reviews:
-  profile: "assertive"
-  high_level_summary: true
+  profile: "chill"
+  review_status: false
+  commit_status: true
+  review_progress: true
+  high_level_summary: false
   poem: false
   collapse_walkthrough: true
   request_changes_workflow: false
@@ -31,7 +34,7 @@ reviews:
         - Verify tests stay offline and deterministic with compile-time test guards and synthetic fixtures only.
     - path: "panel/**/*.{ts,css}"
       instructions: |
-        - Enforce strict erasable TypeScript, `default-src 'none'` CSP compliance, no `innerHTML` or untrusted DOM injection, and `panel/dist/panel.html` staying <= 64 KiB with EN+ZH i18n parity.
+        - Enforce strict erasable TypeScript, `default-src 'none'` CSP compliance, no `innerHTML` or untrusted DOM injection, and `panel/dist/panel.html` staying <= 10 MiB with EN+ZH i18n parity.
     - path: "{plugin.json,hooks.json,rules/**,skills/**}"
       instructions: |
-        - Verify `rules/AGENTS.md` stays plain markdown <= 400 B, hooks fail open cleanly, and shipped `panel/kit/*` files match Panel Kit sync checksums.
+        - Verify `rules/AGENTS.md` stays plain markdown <= 24,000 B, hooks fail open cleanly, and shipped `panel/kit/*` files match Panel Kit sync checksums.

@@ -1274,8 +1274,18 @@ pub fn update_settings_file_atomic(target: &Path, patch: &SettingsPatch) -> Resu
     Ok(())
 }
 
+pub type SettingsSignature = (
+    String,
+    Option<(i128, u64, u64)>,
+    Option<String>,
+    Option<(u64, u64)>,
+);
+
+static NEXT_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Debug)]
 pub struct SettingsWatcher {
+    watcher_id: u64,
     explicit_path: Option<String>,
     plugin_data_dir: Option<PathBuf>,
     last_path: Option<PathBuf>,
@@ -1294,6 +1304,7 @@ impl SettingsWatcher {
         plugin_data_dir: Option<PathBuf>,
     ) -> Self {
         Self {
+            watcher_id: NEXT_WATCHER_ID.fetch_add(1, Ordering::Relaxed),
             explicit_path,
             plugin_data_dir,
             last_path: None,
@@ -1307,6 +1318,20 @@ impl SettingsWatcher {
         resolve_settings_path_with_plugin_data(
             self.explicit_path.as_deref(),
             self.plugin_data_dir.as_deref(),
+        )
+    }
+
+    pub fn settings_signature(&mut self) -> SettingsSignature {
+        let cfg = self.current();
+        let err_scope = cfg
+            .settings_error
+            .as_ref()
+            .map(|_| (self.watcher_id, cfg.generation));
+        (
+            cfg.source_path.clone(),
+            self.last_sig,
+            cfg.settings_error.clone(),
+            err_scope,
         )
     }
 
@@ -1448,5 +1473,24 @@ mod tests {
         let big = td.path().join("big.json");
         fs::write(&big, "x".repeat(128)).unwrap();
         assert!(read_regular_file_bounded(&big, 64).is_err());
+    }
+
+    #[test]
+    fn settings_signature_reuses_valid_across_watchers_and_isolates_retained_errors() {
+        let td = tempfile::tempdir().unwrap();
+        let cfg_path = td.path().join("settings.json");
+        fs::write(&cfg_path, r#"{"context":{"compact_threshold":123000}}"#).unwrap();
+
+        let mut fg = SettingsWatcher::new(Some(cfg_path.to_string_lossy().into_owned()));
+        let mut bg = SettingsWatcher::new(Some(cfg_path.to_string_lossy().into_owned()));
+        assert_eq!(fg.settings_signature(), bg.settings_signature());
+
+        fs::write(&cfg_path, "{invalid json").unwrap();
+        let fg_err = fg.current();
+        let mut bg_fresh = SettingsWatcher::new(Some(cfg_path.to_string_lossy().into_owned()));
+        let bg_err = bg_fresh.current();
+        assert_eq!(fg_err.context.compact_threshold, 123000);
+        assert_eq!(bg_err.context.compact_threshold, 360000);
+        assert_ne!(fg.settings_signature(), bg_fresh.settings_signature());
     }
 }
