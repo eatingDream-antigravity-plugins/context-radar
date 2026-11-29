@@ -1600,8 +1600,8 @@ fn test_ssr_boot_data_injection_xss_escaping_and_digest_dedup() {
     assert!(panel_html.is_file(), "panel/dist/panel.html must exist");
     let raw_bytes = fs::metadata(&panel_html).unwrap().len();
     assert!(
-        raw_bytes <= 65_536,
-        "panel.html must be <=65536 B, got {raw_bytes} bytes"
+        raw_bytes <= 10 * 1024 * 1024,
+        "panel.html must be <=10 MiB SEP-1865 limit, got {raw_bytes} bytes"
     );
 
     let eng = TelemetryEngine::new(

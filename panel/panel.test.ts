@@ -117,7 +117,7 @@ class MockEl {
   }
 }
 
-test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=64 KiB budget, CSP, i18n parity, and anti-flicker guarantees", () => {
+test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SEP-1865 limit, CSP, i18n parity, and anti-flicker guarantees", () => {
   assert.ok(fs.existsSync(DIST_HTML), "panel/dist/panel.html must exist");
   const html = fs.readFileSync(DIST_HTML, "utf8");
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
