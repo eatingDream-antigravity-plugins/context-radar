@@ -1645,3 +1645,48 @@ test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, g
   assert.equal(actBox.userSelectedId, null, "Second Escape must dismiss inspector");
   assert.equal(actBox.inspectorDismissed, true);
 });
+
+test("grid view (data-insp=0) stretches cards to equal row height, collapses subagent trees into 1-line footer, and keeps numeric meta non-truncating", () => {
+  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
+  assert.equal(/\.cr-main\[data-insp="0"\]\s*\.cr-list\{[^}]*align-items\s*:\s*start/.test(cssSrc), false, "Grid .cr-list must never set align-items:start");
+  assert.ok(cssSrc.includes('.cr-main[data-insp="0"] .cr-item{height:100%;display:flex;flex-direction:column'), "Grid .cr-item must stretch full row height");
+  assert.ok(cssSrc.includes(".cr-meta-k{white-space:nowrap;flex-shrink:0}"), "Numeric meta tokens must stay atomic and never truncate mid-digit");
+
+  const { sandbox } = createRenderSandbox("zh-CN");
+  const sub1 = mkSess("sub-1", "worker-1", { is_active: true, is_subagent: true, agent_name: "worker-1", latest_context_tokens: 40_000 });
+  const sub2 = mkSess("sub-2", "worker-2", { is_active: true, is_subagent: true, agent_name: "worker-2", live_status: "waiting", latest_context_tokens: 120_000 });
+  sandbox.setSnap({
+    mode: "snapshot",
+    generated_at: "2026-11-29T12:00:00Z",
+    summary: { shown_main_count: 2, running_main_count: 1 },
+    sessions: [
+      mkSess("s-with-subs", "With Subs", { is_active: true, cache_hit_rate: 86, turns: 5, subagents: [sub1, sub2] }),
+      mkSess("s-no-subs", "No Subs", { cache_hit_rate: 92, turns: 4, subagents: [] }),
+    ],
+    orphan_subagents: [],
+  });
+
+  // 1. Rail mode (data-insp=1): shows .cr-subs tree, hides .cr-sub-foot
+  sandbox.render();
+  const st = sandbox.getState();
+  const withRec = st.rowNodes.get("s-with-subs")!;
+  const noRec = st.rowNodes.get("s-no-subs")!;
+  assert.equal(st.uMain.getAttribute("data-insp"), "1");
+  assert.equal(withRec[3].hidden, false);
+  assert.equal(withRec[2][6].hidden, true);
+  assert.ok(withRec[2][3].textContent.includes("缓存 86%"));
+
+  // 2. Grid mode (data-insp=0): hides .cr-subs tree, shows crisp 1-line .cr-sub-foot
+  sandbox.dismissInspector();
+  sandbox.render();
+  assert.equal(st.uMain.getAttribute("data-insp"), "0");
+  assert.equal(withRec[3].hidden, true, "Grid view must not expand vertical .cr-subs tree");
+  assert.equal(withRec[2][6].hidden, false, "Grid view must render 1-line .cr-sub-foot for active subagents");
+  assert.ok(withRec[2][6].textContent.includes("2 个子代理") && withRec[2][6].textContent.includes("1 等待"));
+  assert.equal(noRec[2][6].hidden, true, "Card without active subagents hides .cr-sub-foot");
+
+  sandbox.setLang("en");
+  sandbox.render();
+  assert.ok(withRec[2][3].textContent.includes("Cache 86%"));
+  assert.ok(withRec[2][6].textContent.includes("2 subagents") && withRec[2][6].textContent.includes("1 waiting"));
+});
