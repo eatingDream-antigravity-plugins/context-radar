@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.3](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.2...v1.7.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **panel:** align grid progress bar across cards with and without subagent footer ([#57](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/57)) ([15c0ec5](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/15c0ec5502d7e121a058238d7d2f5656161f14b1))
+
 ## [1.7.2](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.1...v1.7.2) (2026-11-29)
 
 
