@@ -175,7 +175,7 @@ fn quick_disk_activity_sig(data_root: &Path) -> DiskActivitySig {
 struct SnapshotInputs {
     disk: DiskActivitySig,
     grants: Option<GrantFileSignature>,
-    settings_generation: u64,
+    settings_sig: (String, Option<(i128, u64, u64)>, Option<String>),
 }
 
 impl SnapshotInputs {
@@ -183,7 +183,7 @@ impl SnapshotInputs {
         Self {
             disk: quick_disk_activity_sig(&engine.ledger.data_root),
             grants: grants.disk_signature(),
-            settings_generation: engine.rates.current_settings().generation,
+            settings_sig: engine.rates.watcher.settings_signature(),
         }
     }
 }
@@ -689,13 +689,19 @@ impl McpDaemon {
                     let disk = quick_disk_activity_sig(&data_root);
                     let bg_grants = RelayGrantStore::new(grants_path.clone());
                     let grants_sig = bg_grants.disk_signature();
+                    let mut bg_watcher = crate::settings::SettingsWatcher::new_with_plugin_data(
+                        None,
+                        plugin_data_dir.clone(),
+                    );
+                    let settings_sig = bg_watcher.settings_signature();
                     let now_sec = now_epoch_sec();
                     let still_fresh = hub.cached.read().ok().is_some_and(|guard| {
                         guard.as_ref().is_some_and(|c| {
                             c.inputs.disk == disk
                                 && c.inputs.grants == grants_sig
+                                && c.inputs.settings_sig == settings_sig
                                 && now_sec < c.snap.refresh_at
-                                && c.built_at.elapsed() < Duration::from_secs(25)
+                                && c.built_at.elapsed() < Duration::from_secs(14)
                         })
                     });
                     drop(bg_grants);
@@ -2832,5 +2838,45 @@ mod tests {
             .contains("data-theme=\"light\" style=\"background:#F8FAFD;color-scheme:light\""));
         assert!(light_html.contains("<meta name=\"color-scheme\" content=\"light\">"));
         assert!(light_html.contains("<body style=\"background:#F8FAFD\">"));
+    }
+
+    #[test]
+    fn swr_inputs_match_across_foreground_and_background_engines_after_settings_updates() {
+        let root = tempfile::tempdir().unwrap();
+        let data_root = root.path().join("antigravity");
+        let plugin_dir = root.path().join("plugin");
+        fs::create_dir_all(&data_root).unwrap();
+        fs::create_dir_all(&plugin_dir).unwrap();
+
+        let mut fg_engine = TelemetryEngine::new_with_plugin_data(
+            Some(data_root.clone()),
+            Some(plugin_dir.clone()),
+            None,
+            Some(None),
+        );
+        let fg_grants = RelayGrantStore::new(plugin_dir.join("relay_grants.json"));
+
+        // Bump foreground settings generation >= 2 via two atomic writes
+        let settings_path = plugin_dir.join("settings.json");
+        fs::write(&settings_path, r#"{"fx_rate": 7.1}"#).unwrap();
+        let gen1 = fg_engine.rates.current_settings().generation;
+        thread::sleep(Duration::from_millis(5));
+        fs::write(&settings_path, r#"{"fx_rate": 7.25}"#).unwrap();
+        let gen2 = fg_engine.rates.current_settings().generation;
+        assert!(gen2 > gen1, "foreground settings generation must advance");
+
+        let mut bg_engine = TelemetryEngine::new_with_plugin_data(
+            Some(data_root),
+            Some(plugin_dir.clone()),
+            None,
+            None,
+        );
+        let bg_grants = RelayGrantStore::new(plugin_dir.join("relay_grants.json"));
+        let fg_inputs = SnapshotInputs::capture(&mut fg_engine, &fg_grants);
+        let bg_inputs = SnapshotInputs::capture(&mut bg_engine, &bg_grants);
+        assert!(
+            fg_inputs == bg_inputs,
+            "SWR inputs from bg_engine (gen=1) must match fg_engine (gen>=2) when settings file is identical"
+        );
     }
 }

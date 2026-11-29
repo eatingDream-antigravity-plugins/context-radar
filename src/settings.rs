@@ -1310,6 +1310,15 @@ impl SettingsWatcher {
         )
     }
 
+    pub fn settings_signature(&mut self) -> (String, Option<(i128, u64, u64)>, Option<String>) {
+        let cfg = self.current();
+        (
+            cfg.source_path.clone(),
+            self.last_sig,
+            cfg.settings_error.clone(),
+        )
+    }
+
     pub fn current(&mut self) -> Arc<Settings> {
         let resolved = self.target_path();
         let Some(path) = resolved else {
