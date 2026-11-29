@@ -202,7 +202,7 @@ test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SE
   assert.ok(html.includes("radar_prepare_handoff"), "must call <=24-char radar_prepare_handoff");
   assert.equal(html.includes("context_radar_prepare_handoff"), false, "must not reference >24-char context_radar_prepare_handoff");
   assert.ok(cssSrc.includes('html:not([data-can-msg="1"]) .cr-cap-msg'), "message buttons must be hidden by default until hostCapabilities confirm");
-  assert.ok(cssSrc.includes(".bf{display:block;") || cssSrc.includes(".ht>.bf{display:block"), "hotspot fill bars (.ht > .bf) must be display:block to render width");
+  assert.ok(cssSrc.includes(".bf{display:block;") || cssSrc.includes(".ht>.bf{display:block") || cssSrc.includes(".cr-li .bar>i{position:absolute"), "hotspot fill bars must render block/positioned width");
   assert.ok(html.includes("<title>Context Radar</title>"), "panel.html must use spaced Title Case title");
   assert.equal(cssSrc.includes("--buncss-"), false, "panel.html must contain zero --buncss-* declarations");
 });
@@ -557,6 +557,7 @@ test("kept-alive pane reveal hooks (ResizeObserver, IntersectionObserver, onhost
     viewMode: "dashboard", canCallTools: true, lastForceTs: 0, lastSyncTs: 0,
     obsRo: null, obsIo: null, now: () => fakeNow,
     onD: (ev: string, fn: () => void, opts?: { passive?: boolean }) => { listeners[ev] = { fn, opts }; if (ev === "pointerenter") ptrCb = fn; },
+    syncNow: () => {},
     ResizeObserver: class { constructor(cb: RoCb) { roCb = cb; } observe() {} disconnect() {} },
     IntersectionObserver: class { constructor(cb: IoCb) { ioCb = cb; } observe() {} disconnect() {} },
     bridge: {} as { onhostcontextchanged?: (ctx: unknown) => void }, syncHostContext: () => {},
@@ -595,8 +596,17 @@ test("kept-alive pane reveal hooks (ResizeObserver, IntersectionObserver, onhost
 });
 
 interface RenderState {
-  uH: [MockEl, MockEl, MockEl, MockEl, MockEl, MockEl, MockEl, MockEl, unknown[], MockEl, MockEl, MockEl, unknown[]];
-  uF: [MockEl, MockEl, MockEl, MockEl[], MockEl, MockEl];
+  uMain: MockEl;
+  uRail: MockEl;
+  uInsp: [
+    MockEl, MockEl, MockEl, MockEl, MockEl,
+    MockEl, MockEl, MockEl, MockEl,
+    MockEl, MockEl, MockEl[], MockEl,
+    MockEl, MockEl,
+    Array<[MockEl, MockEl, MockEl]>,
+    MockEl[], MockEl, string, string,
+  ];
+  uF: [MockEl, MockEl[], MockEl, MockEl, MockEl];
   uPG: MockEl;
   uPGh: MockEl;
   uPLs: MockEl;
@@ -607,12 +617,13 @@ interface RenderState {
   uSet: MockEl;
   uB: MockEl[];
   ui: unknown;
-  rowNodes: Map<string, [MockEl, MockEl, MockEl[], MockEl, unknown[]]>;
-  pinNodes: Map<string, unknown>;
-  heroChipNodes: Map<string, unknown>;
+  rowNodes: Map<string, [MockEl, MockEl, MockEl[], MockEl]>;
+  pinNodes: Map<string, [MockEl, MockEl, MockEl[], MockEl]>;
   openTrays: Map<string, string>;
   cTurns: Map<string, unknown>;
   cHot: Map<string, unknown>;
+  cDist: Map<string, unknown>;
+  cAdv: Map<string, unknown>;
 }
 
 interface RenderSandbox {
@@ -623,13 +634,15 @@ interface RenderSandbox {
   getLivePhaseBadge: (o: Record<string, unknown>) => { cls: string; text: string } | null;
   coldKind: (t: Record<string, unknown>) => string;
   getCold: (o: Record<string, unknown>) => { t: number; m: number; p: number; s: number; r: number; w: number };
+  getTriage: (o: Record<string, unknown>) => { tier: string; tone: string; pill: string; verdict: string; lowCache: boolean; needsAttention: boolean };
   buildSubTray: (o: Record<string, unknown>) => MockEl;
-  patchHeroSlot: (o: Record<string, unknown>) => void;
-  patchSessionList: (items: Array<[Record<string, unknown>, boolean]>) => void;
+  patchInspector: (ins: RenderState["uInsp"], o: Record<string, unknown> | null, cwN?: number, showCw?: boolean) => void;
+  patchRowList: (box: MockEl, items: Array<Record<string, unknown>>, map: Map<string, unknown>, activeId: string | null, showSubsTree: boolean) => void;
   setLang: (l: string) => void;
   setTab: (t: string) => void;
   setSnap: (s: Record<string, unknown>) => void;
-  setOpen: (id: string) => void;
+  setOpen: (id: string | null) => void;
+  dismissInspector: () => void;
   setSettingsOpen: (v: boolean) => void;
   getState: () => RenderState;
 }
@@ -665,15 +678,17 @@ this.getLiveDot=getLiveDot;
 this.getLivePhaseBadge=getLivePhaseBadge;
 this.coldKind=coldKind;
 this.getCold=getCold;
+this.getTriage=getTriage;
 this.buildSubTray=buildSubTray;
-this.patchHeroSlot=patchHeroSlot;
-this.patchSessionList=patchSessionList;
+this.patchInspector=patchInspector;
+this.patchRowList=patchRowList;
 this.setLang=(l)=>{lang=l;DE.lang=l;};
 this.setTab=(t)=>{filterTab=t;};
 this.setSnap=(s)=>{snapshot=s;};
-this.setOpen=(id)=>{openRowId=id;};
+this.setOpen=(id)=>{userSelectedId=id;inspectorDismissed=!id;};
+this.dismissInspector=()=>{userSelectedId=null;inspectorDismissed=true;};
 this.setSettingsOpen=(v)=>{settingsOpen=!!v;settingsSig="";};
-this.getState=()=>({uH,uF,uPG,uPGh,uPLs,uRG,uRGh,uLs,uCap,uSet,uB,ui,rowNodes,pinNodes,heroChipNodes,openTrays,cTurns,cHot});`,
+this.getState=()=>({uMain,uRail,uInsp,uF,uPG,uPGh,uPLs,uRG,uRGh,uLs,uCap,uSet,uB,ui,rowNodes,pinNodes,openTrays,cTurns,cHot,cDist,cAdv});`,
     sandbox
   );
   return { sandbox, root };
@@ -717,7 +732,7 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
   assert.deepEqual(pb({ live_status: "waiting", live_elapsed_sec: 50 }), { cls: "wn", text: "等待中 · 50 秒" });
   assert.deepEqual(pb({ live_status: "error" }), { cls: "er", text: "出错" });
 
-  // 3. Render rich Hero with parallel concurrency badge folded into hero header
+  // 3. Render rich session in single Clean-Slate Inspector + parallel concurrency note in meta
   sandbox.setLang("en");
   const richHero = {
     id: "c-rich", title: "Rich Session", level: "ok", is_active: true,
@@ -740,33 +755,28 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
   });
   sandbox.render();
   const st = sandbox.getState();
-  const [, hDt, , , hPh, hCw, , , hBlk] = st.uH;
-  assert.equal(hDt.className, "dt wait");
-  assert.equal(hPh.hidden, false);
-  assert.equal(hPh.className, "bd wn");
-  assert.equal(hPh.textContent, "Compacting · 50s");
-  assert.equal(hCw.hidden, false);
-  assert.equal(hCw.textContent, "3 in parallel");
-  assert.ok(hCw.title.includes("more than 2 large agents"));
+  const [sec, iDt, , iPill, iSub, figV, figOf, figPct, figRem, , , , , diagSlot, errSlot, kpis] = st.uInsp;
+  assert.equal(sec.hidden, false);
+  assert.equal(sec.getAttribute("data-tone"), "ok");
+  assert.equal(iDt.className, "dt wait");
+  assert.equal(iPill.textContent, "Compacted");
+  assert.ok(iSub.textContent.includes("14 turns") && iSub.textContent.includes("C×2") && iSub.textContent.includes("3 parallel"));
+  assert.equal(figV.textContent, "244.0k");
+  assert.equal(figOf.textContent, "/ 512.0k");
+  assert.equal(figPct.textContent, "48.0%");
+  assert.equal(figRem.textContent, "Peak 340.0k · 268.0k left");
+  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 0, "healthy session must show 0 primary buttons");
+  assert.equal(kpis[0][0].textContent, "92.5%");
+  assert.equal(kpis[0][1].textContent, "0 misses");
+  assert.equal(kpis[1][0].textContent, "64/41 tok/s");
+  assert.equal(kpis[1][1].textContent, "TTFT 1.4s");
+  assert.equal(kpis[2][0].textContent, "$1.85");
+  assert.equal(kpis[2][1].textContent, "Turn $0.42 · 6 steps");
+  assert.equal(kpis[3][0].textContent, "14.2k");
+  assert.equal(kpis[3][1].textContent, "Thinking 68%");
+  assert.ok(errSlot.textContent.includes("Compacting with a different model can't reuse cache"));
 
-  const [, hn, hs, , , , g1, g2, , k1, k2, ws, tmEl, wnEl] = hBlk as [
-    MockEl, MockEl, MockEl, MockEl, MockEl, MockEl[], MockEl, MockEl, MockEl, MockEl, MockEl, MockEl[][], MockEl, MockEl
-  ];
-  assert.equal(hn.textContent, "48.0%");
-  assert.equal(hs.textContent, "244.0k / 512.0k");
-  assert.equal(g1.textContent, "268.0k left");
-  assert.equal(g2.textContent, "Before compact 340.0k · ~21.9 KB");
-  assert.equal(k1.textContent, "Cache hit 92.5%");
-  assert.equal(k2.textContent, "$1.85 · 64/41 tok/s");
-  assert.equal(ws[2][2].textContent, "TTFT 1.4s · 64/41 tok/s");
-  assert.ok(ws[2][0].title.includes("Output 64 · Overall 41 tok/s"));
-  assert.equal(tmEl.hidden, false);
-  assert.equal(tmEl.textContent, "Output 14.2k (68% thinking) · 6 steps this turn · 4.8k · $0.42");
-  assert.equal(wnEl.hidden, false);
-  assert.equal(wnEl.getAttribute("data-k"), "wn");
-  assert.equal(wnEl.textContent, "Compacting with a different model can't reuse the cache, so it'll be slower.");
-
-  // 4. zh-CN formatting + XSS-safe live_error notice with Details disclosure
+  // 4. zh-CN formatting + XSS-safe live_error notice in inspector + rail row phase text
   sandbox.setLang("zh-CN");
   const errRow = mkSess("c-err", "Broken Run", {
     level: "critical", live_status: "error",
@@ -776,23 +786,20 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
     last_loop_steps: 6, last_loop_output_tokens: 4800, last_loop_cost_usd: 0.42, last_loop_cost_cny: 3.02,
     turns: 4,
   });
+  sandbox.setSnap({ mode: "snapshot", generated_at: "2026-11-24T18:15:27Z", summary: { shown_main_count: 1 }, sessions: [errRow], orphan_subagents: [] });
   sandbox.setOpen("c-err");
-  sandbox.patchSessionList([[errRow, false]]);
+  sandbox.render();
   const rec = st.rowNodes.get("c-err")!;
-  const [, , [, rDot, , , , rPhase], trBox] = rec;
+  const [, rowEl, [rDot, , , rMeta]] = rec;
   assert.equal(rDot.className, "dt err");
-  assert.equal(rPhase.hidden, false);
-  assert.equal(rPhase.className, "bd er");
-  assert.equal(rPhase.textContent, "出错");
-  const rowD = rec[4] as MockEl[];
-  assert.equal(rowD[6].textContent, "剩 412.0k");
-  assert.equal(rowD[12].textContent, "输出 1.0k（思考 68%） · 本轮 6 步 · 4.8k · ¥3.02");
-  assert.equal(rowD[13].hidden, false);
-  assert.equal(rowD[13].getAttribute("data-k"), "er");
-  assert.ok(rowD[13].textContent.includes("有一步执行失败。"));
-  assert.ok(rowD[13].textContent.includes("详情"));
-  assert.ok(rowD[13].textContent.includes('<script>alert("xss")</script> Upstream 429'));
-  assert.equal(trBox.hidden, false);
+  assert.ok(rMeta.textContent.includes("出错"));
+  assert.equal(rowEl.getAttribute("data-tone"), "er");
+  assert.equal(figRem.textContent, "剩余 412.0k");
+  assert.equal(kpis[3][0].textContent, "1.0k");
+  assert.equal(kpis[3][1].textContent, "思考 68%");
+  assert.ok(errSlot.textContent.includes("有一步执行失败。"));
+  assert.ok(errSlot.textContent.includes("详情"));
+  assert.ok(errSlot.textContent.includes('<script>alert("xss")</script> Upstream 429'));
 
   // 5. Backward compatibility when optional fields are absent
   sandbox.setLang("en");
@@ -802,16 +809,16 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
     cache_hit_rate: 80, median_ttft_ms: 900, median_stream_tps: 55,
     cost_usd: 0.5, cost_cny: 3.6, turns: 5,
   };
-  sandbox.patchHeroSlot(legacySession);
-  assert.equal(hDt.className, "dt idle");
-  assert.equal(hPh.hidden, true);
-  assert.equal(hn.textContent, "24.0%");
-  assert.equal(hs.textContent, "120.0k / 500.0k");
-  assert.equal(g1.textContent, "380.0k left");
-  assert.equal(g2.textContent, "5 turns");
-  assert.equal(ws[2][2].textContent, "TTFT 900ms · 55 tok/s");
-  assert.equal(tmEl.hidden, true);
-  assert.equal(wnEl.hidden, true);
+  sandbox.patchInspector(st.uInsp, legacySession);
+  assert.equal(iDt.className, "dt idle");
+  assert.equal(figPct.textContent, "24.0%");
+  assert.equal(figV.textContent, "120.0k");
+  assert.equal(figOf.textContent, "/ 500.0k");
+  assert.equal(figRem.textContent, "380.0k left");
+  assert.equal(kpis[1][0].textContent, "55 tok/s");
+  assert.equal(kpis[1][1].textContent, "TTFT 900ms");
+  assert.equal(kpis[3][0].textContent, "—");
+  assert.equal(errSlot.children.length, 0);
 
   // 6. Turns & Hotspots sub-trays built with DOM nodes (zero <table>)
   st.openTrays.set("c-rich", "turns");
@@ -839,7 +846,7 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
   });
   const hotEl = sandbox.buildSubTray(richHero);
   assert.equal(hotEl.findAll((e) => e.tag === "table").length, 0, "hotspots tray must use mini-bars, never <table>");
-  assert.ok(hotEl.findAll((e) => e.className.includes("bf")).length === 2, "hotspots tray must render 2 mini-bar fills");
+  assert.equal(hotEl.findAll((e) => e.className === "bar").length, 2, "hotspots tray must render 2 mini-bar tracks");
   assert.ok(hotEl.textContent.includes("#8") && hotEl.textContent.includes("+42.0k"));
 
   // 7. Bilingual mid-loop sub-reasons & getCold
@@ -857,27 +864,26 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
   });
   assert.deepEqual({ t: parsedCold.t, m: parsedCold.m, p: parsedCold.p, s: parsedCold.s, r: parsedCold.r, w: parsedCold.w }, { t: 1, m: 3, p: 0, s: 1, r: 1, w: 1 });
 
-  // 8. Panel gauge tone follows backend level 1:1 (no premature red at 85% when urgent_ctx is 440k/460k)
+  // 8. Inspector tone follows backend level + urgent watermark (no premature red at 85% when urgent_ctx is 440k)
   sandbox.setLang("en");
-  sandbox.patchHeroSlot(mkSess("c-warn-86", "Flagship 438k", {
+  sandbox.patchInspector(st.uInsp, mkSess("c-warn-86", "Flagship 438k", {
     level: "warn", suggest_compact: true, latest_context_tokens: 438000, context_limit: 512000, context_pct: 85.5,
     min_compact_tokens: 310000, recommend_compact_tokens: 370000, urgent_compact_tokens: 440000,
   }));
-  assert.equal(hn.className, "hn wn", "438k/512k warn session below 440k urgent_ctx must stay warn, not red");
-  assert.equal((hBlk[4] as MockEl).className, "bf wn");
-  sandbox.patchHeroSlot(mkSess("c-crit-440", "Flagship 440k", {
+  assert.equal(sec.getAttribute("data-tone"), "wn", "438k/512k warn session below 440k urgent_ctx must stay warn, not red");
+  sandbox.patchInspector(st.uInsp, mkSess("c-crit-440", "Flagship 440k", {
     level: "critical", suggest_compact: true, latest_context_tokens: 440000, context_limit: 512000, context_pct: 85.9,
     min_compact_tokens: 310000, recommend_compact_tokens: 370000, urgent_compact_tokens: 440000,
   }));
-  assert.equal(hn.className, "hn er", "440k/512k critical session at urgent_ctx must render red");
-  assert.equal((hBlk[4] as MockEl).className, "bf er");
+  assert.equal(sec.getAttribute("data-tone"), "er", "440k/512k critical session at urgent_ctx must render red");
 });
 
-test("hero docks subagents inside .hero without negative margins, separates Pinned vs Recent cards cleanly, and preserves tab counts", () => {
+test("Clean-Slate master-detail rail: keeps Pinned vs Recent stacked, nests active subagents (<=3) in .cr-subs, selects subagents into single inspector, and handles empty/tabs", () => {
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.ok(/\.dl\b[^{]*\{display:flex;flex-direction:column\}/.test(cssSrc), ".dl must have display:flex;flex-direction:column");
-  assert.equal(cssSrc.includes("-12px"), false, "Subagent Dock must have zero negative margins");
-  assert.ok(cssSrc.includes(".rw.sub{margin-left:12px;border-left:2px solid var(--l2)}"), "subagent rows must indent 12px with --l2 rule");
+  assert.ok(cssSrc.includes(".cr-main"), "theme.css must define .cr-main layout");
+  assert.ok(cssSrc.includes(".cr-rail"), "theme.css must define .cr-rail");
+  assert.ok(cssSrc.includes(".cr-insp"), "theme.css must define .cr-insp");
+  assert.equal(cssSrc.includes("-12px"), false, "layout must have zero negative margins");
 
   const { sandbox } = createRenderSandbox("zh-CN");
   const subHero = mkSess("sub-hero", "release-pool-v0264", { is_active: true, is_subagent: true, latest_context_tokens: 166600 });
@@ -897,46 +903,50 @@ test("hero docks subagents inside .hero without negative margins, separates Pinn
     orphan_subagents: [],
   });
 
-  // 1. Sessions tab with BOTH pinned & unpinned non-hero sessions -> TWO separate cards with quiet group headers!
+  // 1. Sessions tab keeps Pinned & Recent stacked in .cr-rail and nests active subagents under parent
   sandbox.render();
   const st = sandbox.getState();
-  const [he, , , hMd, , , , , , hDk, hCh, hST] = st.uH;
-  const [, , , tabs] = st.uF;
-  assert.equal(he.hidden, false);
-  assert.equal(hMd.className, "bd t3");
-  assert.equal(hDk.hidden, false, "hero Subagent Dock must be visible inside .hero");
-  assert.deepEqual(hCh.children.map((e) => e.dataset.i), ["sub-hero"], "only hero's active subagent docks as chip in .hero");
-
-  // Pinned group vs Recent group separated cleanly
-  assert.equal(st.uPG.hidden, false, "Pinned card group must be visible when both pinned and unpinned exist");
-  assert.equal(st.uPGh.hidden, false);
-  assert.equal(st.uPGh.textContent, "置顶 · 2");
-  assert.deepEqual(st.uPLs.children.map((e) => e.dataset.i), ["p1", "p2"]);
-
-  assert.equal(st.uRG.hidden, false, "Recent card group must be visible");
+  const [, tabs] = st.uF;
+  const rowIds = (box: MockEl) => box.children.map((item) => item.children[0].dataset.i);
+  assert.equal(st.uMain.getAttribute("data-insp"), "1");
+  assert.equal(st.uInsp[0].hidden, false);
+  assert.equal(st.uInsp[2].textContent, "Swarm & Sub");
+  assert.equal(st.uPG.hidden, false, "Pinned group must be visible when both pinned and unpinned exist");
+  assert.equal(st.uPGh.textContent, "置顶2");
+  assert.deepEqual(rowIds(st.uPLs), ["p1", "p2"]);
+  assert.equal(st.uRG.hidden, false);
   assert.equal(st.uRGh.hidden, false);
-  assert.equal(st.uRGh.textContent, "最近 · 1");
-  assert.deepEqual(st.uLs.children.map((e) => e.dataset.i), ["m2", "sub-other"], "hero's subagent MUST NOT leak into list, nested subagent stays under parent");
+  assert.equal(st.uRGh.textContent, "最近2");
+  assert.deepEqual(rowIds(st.uLs), ["hero", "m2"]);
 
-  // Check EN group headers too
+  // Active subagents stay nested under their parent (.cr-subs), inactive hidden from active rail
+  const heroSubs = st.rowNodes.get("hero")![3];
+  assert.equal(heroSubs.hidden, false);
+  assert.deepEqual(heroSubs.children.map((e) => e.dataset.i), ["sub-hero"]);
+
+  assert.equal(st.uInsp[15][0][2].textContent, "缓存命中");
+  assert.equal(st.uInsp[16][0].textContent, "概览");
   sandbox.setLang("en");
   sandbox.render();
-  assert.equal(st.uPGh.textContent, "Pinned · 2");
-  assert.equal(st.uRGh.textContent, "Recent · 1");
+  assert.equal(st.uInsp[15][0][2].textContent, "Cache hit", "KPI <dt> labels must re-translate dynamically on language switch");
+  assert.equal(st.uInsp[16][0].textContent, "Overview", "Inspector tabs must re-translate dynamically on language switch");
+  assert.equal(st.uPGh.textContent, "Pinned2");
+  assert.equal(st.uRGh.textContent, "Recent2");
 
   sandbox.setLang("zh-CN");
   sandbox.render();
-  assert.equal(tabs[0].textContent, "会话 (4)");
-  assert.equal(tabs[1].textContent, "子代理 (10)");
-  assert.equal(tabs[2].textContent, "已归档 (12)");
+  assert.equal(tabs[0].textContent, "会话 4");
+  assert.equal(tabs[1].textContent, "子代理 10");
+  assert.equal(tabs[2].textContent, "已归档 12");
 
-  // 2. Clicking a docked hero subagent chip expands its detail tray inside .hero
+  // 2. Clicking a nested subagent opens it in the single .cr-insp
   sandbox.setOpen("sub-hero");
   sandbox.render();
-  assert.equal(hST.hidden, false, "clicking docked hero subagent chip must expand detail tray inside hero");
-  assert.ok(((st.uH[12][11] as MockEl[][])[2][2]).textContent.includes("120/60 tok/s"), "must prefer steady median_stream_tps over spiky latest_stream_tps");
+  assert.equal(st.uInsp[2].textContent, "release-pool-v0264");
+  assert.equal(st.uInsp[15][1][0].textContent, "120/60 tok/s", "must prefer steady median_stream_tps over spiky latest_stream_tps");
 
-  // 3. When ONLY unpinned sessions exist -> hide Pinned group & redundant Recent header (single clean card)
+  // 3. Only unpinned sessions -> hide Pinned group & redundant Recent header
+  sandbox.setOpen(null);
   sandbox.setSnap({
     mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
     summary: { shown_main_count: 2, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
@@ -944,25 +954,24 @@ test("hero docks subagents inside .hero without negative margins, separates Pinn
     orphan_subagents: [],
   });
   sandbox.render();
-  assert.equal(st.uPG.hidden, true, "Pinned group hides when no pinned sessions");
-  assert.equal(st.uRG.hidden, false);
-  assert.equal(st.uRGh.hidden, true, "Recent group header hides when only one group exists");
-  assert.deepEqual(st.uLs.children.map((e) => e.dataset.i), ["m2"]);
-
-  // 4. When ONLY pinned sessions exist -> single clean card, no redundant group headers
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 2, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [mkSess("hero", "Active Hero", { is_active: true }), mkSess("p1", "Only Pinned", { pinned: true })],
-    orphan_subagents: [],
-  });
-  sandbox.render();
   assert.equal(st.uPG.hidden, true);
   assert.equal(st.uRG.hidden, false);
   assert.equal(st.uRGh.hidden, true);
-  assert.deepEqual(st.uLs.children.map((e) => e.dataset.i), ["p1"]);
+  assert.deepEqual(rowIds(st.uLs), ["hero", "m2"]);
 
-  // 5. Subagents tab: hides Hero & group headers, shows parents with subagents
+  // 4. Only pinned sessions -> show Pinned group cleanly, hide Recent group
+  sandbox.setSnap({
+    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
+    summary: { shown_main_count: 1, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
+    sessions: [mkSess("p1", "Only Pinned", { is_active: true, pinned: true })],
+    orphan_subagents: [],
+  });
+  sandbox.render();
+  assert.equal(st.uPG.hidden, false);
+  assert.equal(st.uRG.hidden, true);
+  assert.deepEqual(rowIds(st.uPLs), ["p1"]);
+
+  // 5. Subagents tab: inspector defaults closed (data-insp=0 grid), lists all subagents
   sandbox.setSnap({
     mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
     summary: { shown_main_count: 4, running_main_count: 2, shown_subagent_count: 2, history_subagents_hidden_count: 8, archived_hidden_count: 12 },
@@ -975,12 +984,13 @@ test("hero docks subagents inside .hero without negative margins, separates Pinn
   });
   sandbox.setTab("subs");
   sandbox.render();
-  assert.equal(he.hidden, true);
+  assert.equal(st.uMain.getAttribute("data-insp"), "0");
+  assert.equal(st.uInsp[0].hidden, true);
   assert.equal(st.uPG.hidden, true);
   assert.equal(st.uRGh.hidden, true);
-  assert.deepEqual(st.uLs.children.map((e) => e.dataset.i), ["hero", "sub-hero", "sub-hero-old", "m2", "sub-other"]);
+  assert.deepEqual(rowIds(st.uLs), ["sub-hero", "sub-hero-old", "sub-other"]);
 
-  // 6. Archived tab: hides Hero & group headers, preserves tab counts
+  // 6. Archived tab: preserves tab counts and opens grid mode cleanly
   sandbox.setSnap({
     mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
     summary: { shown_main_count: 5, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
@@ -993,30 +1003,29 @@ test("hero docks subagents inside .hero without negative margins, separates Pinn
   });
   sandbox.setTab("archived");
   sandbox.render();
-  assert.equal(he.hidden, true);
-  assert.equal(st.uPG.hidden, true);
-  assert.equal(st.uRGh.hidden, true);
-  assert.deepEqual(st.uLs.children.map((e) => e.dataset.i), ["arch1", "arch2"]);
-  assert.equal(tabs[0].textContent, "会话 (1)");
-  assert.equal(tabs[2].textContent, "已归档 (2)");
+  assert.equal(st.uMain.getAttribute("data-insp"), "0");
+  assert.equal(st.uInsp[0].hidden, true);
+  assert.deepEqual(rowIds(st.uLs), ["arch1", "arch2"]);
+  assert.equal(tabs[0].textContent, "会话 1");
+  assert.equal(tabs[2].textContent, "已归档 2");
 
-  // 7. Pinned-only mains + active orphan subagent: stays single card (no bogus "Recent · 1") and keeps orphan visible
+  // 7. Pinned mains + active orphan subagent -> clean Pinned + orphan Recent
   const orphan = mkSess("orp-1", "Orphan Worker", { is_active: true, is_subagent: true });
   sandbox.setLang("en");
   sandbox.setTab("active");
   sandbox.setSnap({
     mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
     summary: { shown_main_count: 2, running_main_count: 1, shown_subagent_count: 1, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [mkSess("hero", "Active Hero", { is_active: true }), mkSess("p1", "Only Pinned", { pinned: true })],
+    sessions: [mkSess("p1", "Only Pinned", { is_active: true, pinned: true })],
     orphan_subagents: [orphan],
   });
   sandbox.render();
-  assert.equal(st.uPG.hidden, true, "must not split into Pinned + bogus Recent card when only orphan subagents exist");
-  assert.equal(st.uRGh.hidden, true);
-  assert.deepEqual(st.uLs.children.map((e) => e.dataset.i), ["p1", "orp-1"]);
+  assert.equal(st.uPG.hidden, false);
+  assert.deepEqual(rowIds(st.uPLs), ["p1"]);
+  assert.deepEqual(rowIds(st.uLs), ["orp-1"]);
 });
 
-test("Astra P1/P2 & 440px visual QA: default canCallTools=false, set_prefs isError revert, Closed zh-CN localization, handshake retry, and 480px responsive wrap", async () => {
+test("Astra P1/P2 & responsive CSS QA: default canCallTools=false, set_prefs isError revert, Closed zh-CN localization, handshake retry, and Clean-Slate responsive rules", async () => {
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
 
@@ -1024,12 +1033,11 @@ test("Astra P1/P2 & 440px visual QA: default canCallTools=false, set_prefs isErr
   assert.match(viewSrc, /let\s+canCallTools\s*=\s*false\b/, "canCallTools must default to false");
   assert.match(viewSrc, /canCallTools\s*=\s*!!caps\?\.serverTools\b/, "canCallTools must require explicit hostCapabilities.serverTools");
 
-  // 2. 440px visual QA CSS & DOM invariants (480px breakpoint, hero wrap, 3-column compact KPI strip, docked subagent wrap)
-  assert.ok(cssSrc.includes("@media(max-width:480px)"), "narrow-pane breakpoint must be raised to 480px");
-  assert.ok(cssSrc.includes(".hero>.jb{flex-wrap:wrap}"), "hero header must wrap cleanly <=480px");
-  assert.equal(cssSrc.includes(".pls>.pl:last-child{grid-column:1/-1}"), false, "3-pill KPI strip must never leave an orphan full-row pill <=480px");
-  assert.ok(cssSrc.includes(".pls{grid-template-columns:repeat(3,minmax(0,1fr))"), "3-pill KPI strip must stay 3 columns down to 350px");
-  assert.ok(viewSrc.includes('hCh = dv("r w")'), "docked subagent pill row must wrap cleanly");
+  // 2. Clean-Slate responsive layout invariants (mobile <960px stack, >=960px sticky rail, 4-col KPI -> 2x2 container query)
+  assert.ok(cssSrc.includes("@media(max-width:959.98px)"), "narrow-pane stack breakpoint must be 959.98px");
+  assert.ok(cssSrc.includes("clamp(360px,30%,400px)"), "desktop rail width must use clamp(360px,30%,400px)");
+  assert.ok(cssSrc.includes("@container insp (max-width:559.98px)"), "inspector KPI strip must collapse 4->2x2 via container query");
+  assert.ok(cssSrc.includes("text-transform:none"), ".kl must stay sentence case per S8");
 
   // 3. Closed status localizes cleanly with Details disclosure
   const { sandbox } = createRenderSandbox("zh-CN");
@@ -1104,7 +1112,7 @@ test("Astra P1/P2 & 440px visual QA: default canCallTools=false, set_prefs isErr
   }
 });
 
-test("side questions render 顺便问 / Aside badge under parent while normal subagents keep 子代理 / Subagent", () => {
+test("side questions render 顺便问 · / Aside · prefix under subagents tab while normal subagents render clean name", () => {
   const { sandbox } = createRenderSandbox("zh-CN");
   const normSub = mkSess("sub-1", "worker-alpha", { is_active: false, is_subagent: true, is_side_question: false });
   const sideQ = mkSess("btw-1", "Check Progress", { is_active: false, is_subagent: true, is_side_question: true });
@@ -1121,19 +1129,15 @@ test("side questions render 顺便问 / Aside badge under parent while normal su
 
   const st = sandbox.getState();
   const rows = st.uLs.children;
-  assert.deepEqual(rows.map((e) => e.dataset.i), ["main-1", "sub-1", "btw-1"]);
-  const getSubBadge = (itemEl: MockEl): MockEl => itemEl.children[0].children[3];
-  const getTitleEl = (itemEl: MockEl): MockEl => itemEl.children[0].children[4];
-  assert.equal(getSubBadge(rows[1]).hidden, false);
-  assert.equal(getSubBadge(rows[1]).textContent, "子代理");
-  assert.equal(getSubBadge(rows[2]).hidden, false);
-  assert.equal(getSubBadge(rows[2]).textContent, "顺便问");
-  assert.equal(getTitleEl(rows[2]).textContent, "Check Progress");
+  assert.deepEqual(rows.map((e) => e.children[0].dataset.i), ["sub-1", "btw-1"]);
+  const getTitleEl = (itemEl: MockEl): MockEl => itemEl.children[0].children[1];
+  assert.equal(getTitleEl(rows[0]).textContent, "worker-alpha");
+  assert.equal(getTitleEl(rows[1]).textContent, "顺便问 · Check Progress");
 
   sandbox.setLang("en");
   sandbox.render();
-  assert.equal(getSubBadge(rows[1]).textContent, "Subagent");
-  assert.equal(getSubBadge(rows[2]).textContent, "Aside");
+  assert.equal(getTitleEl(rows[0]).textContent, "worker-alpha");
+  assert.equal(getTitleEl(rows[1]).textContent, "Aside · Check Progress");
 });
 
 test("fmtDur humanizes seconds/minutes/hours/days without overflow, tab totals stay invariant with cap footer, and settings drawer renders cleanly", () => {
@@ -1173,10 +1177,10 @@ test("fmtDur humanizes seconds/minutes/hours/days without overflow, tab totals s
   sandbox.setSettingsOpen(true);
   sandbox.render();
   const st = sandbox.getState();
-  const [, , , tabs] = st.uF;
-  assert.equal(tabs[0].textContent, "会话 (14)");
-  assert.equal(tabs[1].textContent, "子代理 (247)");
-  assert.equal(tabs[2].textContent, "已归档 (18)");
+  const [, tabs] = st.uF;
+  assert.equal(tabs[0].textContent, "会话 14");
+  assert.equal(tabs[1].textContent, "子代理 247");
+  assert.equal(tabs[2].textContent, "已归档 18");
   assert.equal(st.uCap.hidden, false);
   assert.equal(st.uCap.textContent, "显示最近 75 个，共 247 个");
   assert.equal(st.uSet.hidden, false);
@@ -1454,12 +1458,13 @@ test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing
   assert.equal(netBox.lastDigest, "d-arch");
 });
 
-test("triage badges, expanded overview tray, responsive 1360px breakpoints, and A11/A12 theme-lock regressions", async () => {
+test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, grid dismiss/reopen, and A11/A12 regressions", async () => {
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  assert.ok(cssSrc.includes("max-width:960px"), "521-1024px breakpoint must expand to 960px");
-  assert.ok(cssSrc.includes("max-width:1360px"), ">1024px wide PC breakpoint must expand to 1360px");
-  assert.ok(cssSrc.includes(".sg4"), "4-tab sub-tray segmented grid must be styled");
+  assert.ok(cssSrc.includes("@media(max-width:959.98px)"), "mobile stack breakpoint must be 959.98px");
+  assert.ok(cssSrc.includes("1408px") || cssSrc.includes("1360px"), "wide PC shell must expand to 1360px content width");
+  assert.ok(cssSrc.includes(".cr-seg"), "segmented controls must use .cr-seg");
+  assert.ok(cssSrc.includes(".cr-kpi"), "4-cell KPI strip must use .cr-kpi");
   assert.ok(viewSrc.includes("hostThemeLocked"), "A12 hostThemeLocked guard must exist");
   assert.ok(viewSrc.includes("if (r?.[K_ERR] || !sc?.[K_US])"), "A11 set_prefs revert guard must exist");
 
@@ -1488,22 +1493,41 @@ test("triage badges, expanded overview tray, responsive 1360px breakpoints, and 
   sandbox.render();
   const st = sandbox.getState();
 
-  // Hero verdict & tick legend
-  const hBlk = st.uH[8] as MockEl[];
-  assert.ok(hBlk[20].textContent.includes("预警 260.0k") && hBlk[20].textContent.includes("建议压缩 320.0k") && hBlk[20].textContent.includes("临界 400.0k"));
-  assert.ok(hBlk[21].textContent.includes("无需压缩"));
+  // Healthy session: single quiet verdict line, zero primary buttons, tick legend visible
+  const [, , , iPill, , , , , , , , , legend, diagSlot, , , , pane] = st.uInsp;
+  assert.equal(iPill.textContent, "健康");
+  assert.ok(legend.textContent.includes("预警 260k") && legend.textContent.includes("建议压缩 320k") && legend.textContent.includes("临界 400k"));
+  assert.ok(diagSlot.textContent.includes("无需操作"));
+  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 0, "healthy session must render 0 primary buttons");
 
-  // Explicit triage badges + low-cache badge on rows
+  // Rail attention indicator + clean row meta (no stacked pills)
+  const [, attTabs, attEl, attM] = st.uF;
+  assert.equal(attTabs.length, 3);
+  assert.equal(attEl.hidden, false);
+  assert.equal(attM.textContent, "3 个会话需关注");
   const watchRow = st.rowNodes.get("s-watch")!;
   const cmpRow = st.rowNodes.get("s-cmp")!;
   const critRow = st.rowNodes.get("s-crit")!;
-  assert.equal(watchRow[2][6].textContent, "关注 · 接近预警");
-  assert.equal(cmpRow[2][6].textContent, "建议精简压缩");
-  assert.equal(cmpRow[2][7].hidden, false);
-  assert.equal(cmpRow[2][7].textContent, "缓存偏低");
-  assert.equal(critRow[2][6].textContent, "临界 · 立即压缩");
+  assert.equal(watchRow[1].getAttribute("data-tone"), "wn");
+  assert.equal(cmpRow[1].getAttribute("data-tone"), "wn");
+  assert.ok(cmpRow[2][3].textContent.includes("缓存偏低"));
+  assert.equal(critRow[1].getAttribute("data-tone"), "er");
 
-  // Overview tray renders signals + top hotspots + recent turns first
+  // Selecting warn/compact/critical shows single contextual callout (0 or 1 primary button)
+  sandbox.setOpen("s-cmp");
+  sandbox.render();
+  assert.equal(iPill.textContent, "建议压缩");
+  assert.ok(diagSlot.textContent.includes("准备接续"));
+  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 1);
+
+  sandbox.setOpen("s-watch");
+  sandbox.render();
+  assert.equal(iPill.textContent, "关注");
+  assert.ok(diagSlot.textContent.includes("查看热点"));
+  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 0);
+
+  // Overview updates when cache arrives or session tokens grow in-place
+  sandbox.setOpen("s-cmp");
   st.openTrays.set("s-cmp", "overview");
   st.cTurns.set("s-cmp", {
     total_turns: 2,
@@ -1516,19 +1540,27 @@ test("triage badges, expanded overview tray, responsive 1360px breakpoints, and 
     found: true,
     hotspots: [{ turn: 2, step_idx: 11, delta_tokens: 35_000, context_after: 335_000, cause: "large_diff" }],
   });
-  const ovEl = sandbox.buildSubTray(sCompact);
-  assert.ok(ovEl.textContent.includes("+35.0k"), "overview must display recent token delta and top hotspot");
-  assert.ok(ovEl.textContent.includes("精简热点") && ovEl.textContent.includes("接续 / 压缩"));
-
-  // Overview tSig invalidates cleanly when session tokens grow in-place
-  sandbox.setOpen("s-cmp");
   sandbox.render();
-  assert.ok(cmpRow[3].textContent.includes("335.0k"));
+  assert.ok(pane.textContent.includes("+35.0k"), "overview must display top hotspot");
+  assert.ok(pane.textContent.includes("#2"), "overview must display recent turn");
+  assert.equal(st.uInsp[5].textContent, "335.0k");
+
   sandbox.setSnap({
     mode: "snapshot",
     summary: { shown_main_count: 4, running_main_count: 1 },
     sessions: [sHealthy, sWatch, { ...sCompact, latest_context_tokens: 370_000, remaining_context_tokens: 142_000 }, sCrit],
   });
   sandbox.render();
-  assert.ok(cmpRow[3].textContent.includes("370.0k"), "Overview sub-tray must refresh when session token count grows");
+  assert.equal(st.uInsp[5].textContent, "370.0k", "Inspector gauge must refresh when selected session token count grows");
+
+  // Dismissing inspector enters data-insp="0" card grid mode; selecting a row reopens it
+  sandbox.dismissInspector();
+  sandbox.render();
+  assert.equal(st.uMain.getAttribute("data-insp"), "0");
+  assert.equal(st.uInsp[0].hidden, true);
+  sandbox.setOpen("s-crit");
+  sandbox.render();
+  assert.equal(st.uMain.getAttribute("data-insp"), "1");
+  assert.equal(st.uInsp[0].hidden, false);
+  assert.equal(iPill.textContent, "临界");
 });
