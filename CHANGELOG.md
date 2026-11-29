@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.0](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.6.5...v1.7.0) (2026-11-29)
+
+
+### Features
+
+* **panel:** responsive triage UX, expanded overview tray, SWR settings sync, and panel-kit v0.4.4 ([#51](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/51)) ([b273fd7](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/b273fd7b5f89126653e2086b75f804ab8a2f4d13))
+
 ## [1.6.5](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.6.4...v1.6.5) (2026-11-28)
 
 
