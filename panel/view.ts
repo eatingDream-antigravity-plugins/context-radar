@@ -1014,11 +1014,15 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
 
 const ERT = { estimated_remaining_turns: 12 };
 const withBusy = async (key: string, fn: () => Promise<void>): Promise<void> => { if (!canCallTools) return; loadingKey = key; render(); try { await fn(); } catch { flashMicro(L(27)); } finally { loadingKey = ""; render(); } };
+const overviewSeq = new Map<string, number>();
 const fetchOverviewDatasets = async (cid: string): Promise<boolean> => {
+  const seq = (overviewSeq.get(cid) ?? 0) + 1;
+  overviewSeq.set(cid, seq);
   const [tSettled, hSettled] = await Promise.allSettled([
     callTool(`${K_PF}turns`, { [K_CID]: cid, limit: 24 }),
     callTool(`${K_PF}${K_HS}`, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
   ]);
+  if (overviewSeq.get(cid) !== seq) return false;
   let changed = false;
   if (tSettled.status === "fulfilled" && !tSettled.value?.[K_ERR] && tSettled.value?.[K_SC2]) {
     cTurns.set(cid, tSettled.value[K_SC2] as TurnsPayload);
