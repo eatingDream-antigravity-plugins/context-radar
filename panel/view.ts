@@ -821,20 +821,20 @@ const patchSettingsDrawer = (): void => {
 const createRowEntry = (cid: string): RowEntry => {
   const dt = sp("dt"), tt = sp("cr-row-tt"), tok = sp("cr-row-tok"), meta = sp("cr-row-meta"), age = sp("cr-row-age"), gtFill = h("i"), gt = h("span", "cr-row-gt", { "aria-hidden": "true" }, gtFill);
   const row = h("div", "cr-row", { role: "button", tabindex: 0, "data-a": "row", "data-i": cid }, dt, tt, tok, meta, age, gt);
-  const subs = hdv("cr-subs");
-  return [dv("cr-item", row, subs), row, [dt, tt, tok, meta, age, gtFill], subs];
+  const subs = hdv("cr-subs"), subFoot = hdv("cr-sub-foot");
+  return [dv("cr-item", row, subs, subFoot), row, [dt, tt, tok, meta, age, gtFill, subFoot], subs];
 };
 
 const subCaches = new WeakMap<HTMLElement, SubCache>();
 
-const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[], map: Map<string, RowEntry>, activeId: string | null, showSubsTree: boolean): void => {
+const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[], map: Map<string, RowEntry>, activeId: string | null, showSubsTree: boolean, isGrid = false): void => {
   if (!box) return;
   hd(box, !items.length);
   const seen = new Set<string>();
   items.forEach((it, i) => {
     const cid = it.id; seen.add(cid);
     let rec = map.get(cid); if (!rec) { rec = createRowEntry(cid); map.set(cid, rec); }
-    const [itemEl, r, [dt, tt, tok, meta, age, gtFill], subsEl] = rec;
+    const [itemEl, r, [dt, tt, tok, meta, age, gtFill, subFoot], subsEl] = rec;
     const lim = getLim(it), ctx = num(it[K_LCT]), pct = clp(it.context_pct ?? (ctx / lim) * 100), tg = getTriage(it), pb = getLivePhaseBadge(it);
     sa(r, "data-tone", tg.tone);
     ar(r, "current", S(activeId === cid));
@@ -844,22 +844,52 @@ const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[],
     setTxt(tok, fmtK(ctx));
     gtFill.style.width = `${fx(pct, 1)}%`;
 
-    const baseMeta = [it.model_short || it.model_display || "", `${fx(pct, 1)}%`, fmtMoney(it.cost_usd, it.cost_cny, 2, it[K_PK]), it.just_compacted ? tr("Compacted|已压缩") : ""].filter(Boolean).join(" · ");
-    setCh(meta, [
-      baseMeta ? sp("", baseMeta) : null,
-      pb ? sp(pb.cls === "er" ? "er" : "wn", `${baseMeta ? " · " : ""}${pb.text}`) : null,
-      tg.lowCache ? sp("wn", `${baseMeta || pb ? " · " : ""}${tr("Low cache|缓存偏低")}`) : null,
-    ]);
+    const modelLbl = it.model_short || it.model_display || "";
+    const hasCache = num(it.turns) > 0 && it.cache_hit_rate != null;
+    const cachePct = hasCache ? `${rd(clp(num(it.cache_hit_rate)))}%` : "";
+    const metaParts: HTMLElement[] = [];
+    const addMeta = (cls: string, text: string): void => {
+      if (!text) return;
+      metaParts.push(sp(cls, `${metaParts.length ? "· " : ""}${text}`));
+    };
+    addMeta("cr-meta-m", modelLbl);
+    addMeta("cr-meta-k", `${fx(pct, 1)}%`);
+    if (hasCache) addMeta(tg.lowCache ? "wn cr-meta-k" : "cr-meta-k", tg.lowCache ? `${tr("Low cache|缓存偏低")} ${cachePct}` : `${tr("Cache|缓存")} ${cachePct}`);
+    addMeta("cr-meta-k", fmtMoney(it.cost_usd, it.cost_cny, 2, it[K_PK]));
+    if (it.just_compacted) addMeta("cr-meta-k", tr("Compacted|已压缩"));
+    if (pb) addMeta(pb.cls === "er" ? "er cr-meta-k" : "wn cr-meta-k", pb.text);
+    setCh(meta, metaParts);
     setTxt(age, fmtAge(it.sidebar_sort_ts || it.effective_last_active_ts || it.last_active_ts));
 
     let sc = subCaches.get(subsEl);
     if (!sc) { sc = { map: new Map(), more: null }; subCaches.set(subsEl, sc); }
     const actSubs = showSubsTree && !it.is_subagent ? (it[K_SA] || []).filter((x) => x[K_ACT]) : [];
-    hd(subsEl, !actSubs.length);
+    hd(subsEl, isGrid || !actSubs.length);
+    hd(subFoot, !isGrid || !actSubs.length);
+    if (isGrid && actSubs.length) {
+      const hasErr = actSubs.some((x) => x.live_status === "error");
+      const waitN = actSubs.filter((x) => x.live_status === "waiting").length;
+      const subPctOf = (x: SessionItem): number => clp(x.context_pct ?? (num(x[K_LCT]) / getLim(x)) * 100);
+      let topSub = actSubs[0];
+      let topPct = subPctOf(topSub);
+      let topTok = num(topSub[K_LCT]);
+      for (const s of actSubs.slice(1)) {
+        const p = subPctOf(s), tk = num(s[K_LCT]);
+        if (p > topPct || (p === topPct && tk > topTok)) { topSub = s; topPct = p; topTok = tk; }
+      }
+      const fDot = hasErr ? "err" : waitN > 0 ? "wait" : "run";
+      const stateNote = hasErr ? tr("Error|出错") : waitN > 0 ? (isZh() ? `${waitN} 等待` : `${waitN} waiting`) : tr("Running|运行中");
+      setCh(subFoot, [
+        sp(`dt ${fDot}`),
+        sp("k", subTxt(actSubs.length)),
+        sp("t3", `· ${stateNote}`),
+        topTok > 0 ? sp("m", `${fmtK(topTok)} · ${rd(topPct)}%`) : null,
+      ]);
+    }
     const activeEl = D.activeElement as HTMLElement | null;
     const focusedSub = activeEl && subsEl.contains(activeEl) && activeEl.dataset?.a === "row" ? activeEl.dataset.i : undefined;
     const seenSub = new Set<string>();
-    const shown = actSubs.slice(0, 3), extra = actSubs.length - shown.length;
+    const shown = !isGrid ? actSubs.slice(0, 3) : [], extra = !isGrid ? actSubs.length - shown.length : 0;
     shown.forEach((sub, si) => {
       seenSub.add(sub.id);
       let sRec = sc!.map.get(sub.id);
@@ -969,15 +999,16 @@ const render = (): void => {
   const fPin = attentionOnly ? pinItems.filter((it) => getTriage(it).needsAttention) : pinItems;
   const fRec = attentionOnly ? (showSubs ? subItems : recItems).filter((it) => getTriage(it).needsAttention) : (showSubs ? subItems : recItems);
   const activeId = inspectTarget?.id || null;
+  const isGrid = !inspectTarget;
   const showPinGrp = isAct && fPin.length > 0;
   const split = showPinGrp && fRec.length > 0;
   hd(uPG, !showPinGrp); hd(uPGh, !showPinGrp);
   if (showPinGrp) setCh(uPGh, [sp("", L(25)), sp("n", S(fPin.length))]);
-  patchRowList(uPLs, showPinGrp ? fPin : [], pinNodes, activeId, isAct);
+  patchRowList(uPLs, showPinGrp ? fPin : [], pinNodes, activeId, isAct, isGrid);
 
   hd(uRG, !fRec.length); hd(uRGh, !split);
   if (split) setCh(uRGh, [sp("", L(26)), sp("n", S(fRec.length))]);
-  patchRowList(uLs, fRec, rowNodes, activeId, isAct);
+  patchRowList(uLs, fRec, rowNodes, activeId, isAct, isGrid);
 
   const capShown = showSubs ? num(s.shown_subagent_count) : isArch ? arN : 0, capTotal = num(showSubs ? subTot : isArch ? archTot : 0);
   hd(uCap, !(capTotal > capShown && capShown > 0));
