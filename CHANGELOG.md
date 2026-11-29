@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.2](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.1...v1.7.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **panel:** stretch grid cards to equal row height and collapse grid subagent footer ([#55](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/55)) ([f6332da](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/f6332daca90464a76f2e71fe23b3b6e00e0e33ba))
+
 ## [1.7.1](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.0...v1.7.1) (2026-11-29)
 
 
