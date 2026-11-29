@@ -1563,4 +1563,80 @@ test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, g
   assert.equal(st.uMain.getAttribute("data-insp"), "1");
   assert.equal(st.uInsp[0].hidden, false);
   assert.equal(iPill.textContent, "临界");
+
+  // CodeRabbit regressions: aria-label language refresh, aria-checked theme radios, steps copy, cached .cr-sub nodes, Escape order
+  assert.equal(st.uInsp[0].getAttribute("aria-label"), "会话详情");
+  sandbox.setLang("en");
+  sandbox.render();
+  assert.equal(st.uInsp[0].getAttribute("aria-label"), "Session details");
+
+  st.openTrays.set("s-crit", "hotspots");
+  st.cHot.set("s-crit", { found: true, hotspots: [{ turn: 2, step_idx: 11, delta_tokens: 35_000, context_after: 420_000, cause: "large_diff" }], recommended_distill_range: [10, 24] });
+  sandbox.render();
+  assert.ok(pane.textContent.includes("Recommended steps 10–24"));
+
+  sandbox.setSettingsOpen(true);
+  sandbox.render();
+  const radios = st.uSet.findAll((e) => e.getAttribute("role") === "radio");
+  assert.equal(radios.length, 3);
+  assert.equal(radios.filter((r) => r.getAttribute("aria-checked") === "true").length, 1);
+
+  const parentWithSub = mkSess("s-parent", "Parent", {
+    is_active: true,
+    subagents: [mkSess("sub-1", "Sub 1", { is_active: true, is_subagent: true, agent_name: "worker-1", latest_context_tokens: 12_000 })],
+  });
+  sandbox.setSnap({ mode: "snapshot", summary: { shown_main_count: 1, running_main_count: 1 }, sessions: [parentWithSub] });
+  sandbox.render();
+  const firstSubEl = st.uLs.findAll((e) => e.className === "cr-sub")[0];
+  assert.ok(firstSubEl);
+  sandbox.setSnap({
+    mode: "snapshot",
+    summary: { shown_main_count: 1, running_main_count: 1 },
+    sessions: [{ ...parentWithSub, subagents: [{ ...(parentWithSub.subagents as Array<Record<string, unknown>>)[0], latest_context_tokens: 18_000 }] }],
+  });
+  sandbox.render();
+  const secondSubEl = st.uLs.findAll((e) => e.className === "cr-sub")[0];
+  assert.equal(secondSubEl, firstSubEl, "nested .cr-sub row must be patched in place across refresh");
+
+  // Exercise real click + Escape keydown handlers from view.ts
+  const actMatch = viewSrc.match(/const ACT:[\s\S]*?\n\};\n/)!;
+  const clickMatch = viewSrc.match(/onD\("click",[\s\S]*?\n\}\);\n/)!;
+  const keyMatch = viewSrc.match(/onD\("keydown",[\s\S]*?\n\}\);\n/)!;
+  assert.ok(actMatch && clickMatch && keyMatch);
+  const evHandlers: Record<string, (ev: unknown) => unknown> = {};
+  const actBox = {
+    D: { querySelector: () => null }, M: Math,
+    settingsOpen: false, settingsSaving: false, settingsSig: "",
+    confirmSendId: null as string | null, userSelectedId: null as string | null, inspectorDismissed: true,
+    autoRefresh: true, canCallTools: false, canMessage: false, bnrPri: false,
+    filterTab: "active", openTrays: new Map<string, string>(), ui: { insp: null },
+    renderCalls: 0,
+    render() { actBox.renderCalls += 1; },
+    onD(ev: string, fn: (e: unknown) => unknown) { evHandlers[ev] = fn; },
+    maybePreloadHeroOverview() {}, scheduleNextPoll() {}, cancelPoll() {},
+    ensureConnected: async () => false, refreshSnapshot() {}, copyCid() {}, copyText() {},
+    cpCompact() {}, executeDispatch() {}, recAct() {}, sendTxt: async () => ({}),
+    flashMicro() {}, runDistill() {}, prepareOrLaunch() {}, toggleAutoHandoff() {}, saveSettings() {},
+    parseTheme: (x: unknown) => x, syncThemeUi() {}, bridge: {}, snapshot: null, pg: () => null,
+    cDist: new Map(), findSession: () => null, buildReminder: () => "", canDirectMsg: () => false,
+    sameWs: () => true, setFilterTab() {}, openTray() {}, L: () => "", tr: (s: string) => s, fmtK: String,
+    FIDS: ["active", "subs", "archived"], K_US: "ui_settings", K_TH: "theme", K_SN: "saved_note_path",
+    K_PG: "pending_grant", K_GID: "grant_id", K_CC: "compact_command", K_IS: "is_subagent", K_LCT: "latest_context_tokens",
+    themeSeq: 0, themeLocked: 0, themePref: "follow",
+  };
+  vm.runInNewContext(stripTs(actMatch[0] + clickMatch[0] + keyMatch[0]), actBox);
+  const rowTarget = { dataset: { a: "row", i: "s-crit" }, closest: () => rowTarget };
+  const cfgTarget = { dataset: { a: "cfg", i: "" }, closest: () => cfgTarget };
+  await evHandlers.click({ target: rowTarget, stopPropagation() {} });
+  assert.equal(actBox.userSelectedId, "s-crit");
+  assert.equal(actBox.inspectorDismissed, false);
+  await evHandlers.click({ target: cfgTarget, stopPropagation() {} });
+  assert.equal(actBox.settingsOpen, true);
+  evHandlers.keydown({ key: "Escape" });
+  assert.equal(actBox.settingsOpen, false, "Escape must close Settings first");
+  assert.equal(actBox.userSelectedId, "s-crit", "Escape from Settings must keep inspector selected");
+  assert.equal(actBox.inspectorDismissed, false);
+  evHandlers.keydown({ key: "Escape" });
+  assert.equal(actBox.userSelectedId, null, "Second Escape must dismiss inspector");
+  assert.equal(actBox.inspectorDismissed, true);
 });

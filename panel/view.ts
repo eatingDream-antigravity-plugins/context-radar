@@ -249,6 +249,8 @@ type DomChild = Node | string | number | boolean | null | undefined | DomChildAr
 type AttrMap = Record<string, string | number | boolean | null | undefined> | 0 | null | undefined;
 
 type RowEntry = [HTMLElement, HTMLElement, HTMLElement[], HTMLElement];
+type SubEntry = [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+type SubCache = { map: Map<string, SubEntry>; more: HTMLButtonElement | null };
 type BannerState = [HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, HTMLElement, string];
 type InspState = [
   HTMLElement, // 0 section.cr-insp
@@ -569,7 +571,7 @@ const buildSubTray = (it: SessionItem): HTMLDivElement => {
     const d = cHot.get(cid);
     if (!d?.found) return dv("t3 s", d?.error || tr("No data|暂无数据"));
     const list = (d[K_HS] || []).slice(0, 5), rec = d.recommended_distill_range, spath = cDist.get(cid)?.[K_SN], busy = loadingKey === `distill:${cid}`;
-    const lead = rec?.length === 2 ? (isZh() ? `建议精简第 ${rec[0]}–${rec[1]} 轮` : `Recommended turns ${rec[0]}–${rec[1]}`) : "";
+    const lead = rec?.length === 2 ? (isZh() ? `建议精简第 ${rec[0]}–${rec[1]} 步` : `Recommended steps ${rec[0]}–${rec[1]}`) : "";
     return dv("c",
       ...renderHsRows(list, cid, 5),
       spath ? h("p", "ok tc s", 0, "✓ ", h("code", "m", 0, spath)) : null,
@@ -640,6 +642,8 @@ const patchInspector = (ins: InspState, it: SessionItem | null, cwN = 0, showCw 
   const tg = getTriage(it), ts = thrs(it), rs = num(it[K_RSC]), pk = it[K_PK], ckc = num(it.checkpoint_count);
 
   sa(sec, "data-tone", tg.tone);
+  ar(sec, "label", tr("Session details|会话详情"));
+  ar(gt, "label", L(28));
   setCls(dt, `dt ${getLiveDot(it)}`);
   setTxt(tt, it.title); tt.title = `${it.title} (${cid})`;
   setCls(pill, `cr-pill ${it.just_compacted ? "ok" : tg.tone}`);
@@ -708,9 +712,11 @@ const patchInspector = (ins: InspState, it: SessionItem | null, cwN = 0, showCw 
   tabBtns.forEach((b, i) => { b.dataset.i = cid; setTxt(b, tr(INSP_TAB_LABELS[i])); ar(b, "selected", S(cur === TABS[i])); });
 
   const ovSig = S([
-    ctx, pkVal, it.cache_hit_rate, it.cold_cache_count, it.cost_usd, it.turns, tg.cmp,
+    ctx, pkVal, it.cache_hit_rate, it.cold_cache_count, it.cost_usd, it.turns, tg.cmp, tg.tier,
+    it[K_SC], it.just_compacted, it[K_IS], it[K_RSC],
     cTurns.get(cid)?.turns?.length ?? 0, cHot.get(cid)?.hotspots?.length ?? 0,
-    cDist.get(cid)?.[K_SN] ?? "", cAdv.get(cid)?.found ?? "",
+    cHot.get(cid)?.recommended_distill_range?.join("-") ?? "",
+    cDist.get(cid)?.[K_SN] ?? "", cAdv.get(cid)?.found ?? "", cAdv.get(cid)?.gate_allowed ?? "",
   ]);
   const pSig = S([lang, cid, cur, loadingKey, subTrayRev, rs, allowAutoHandoff, canMessage, bnrPri, confirmSendId === cid, copiedId === cid, ovSig]);
   if (pSig !== ins[18]) { ins[18] = pSig; setCh(pane, [buildSubTray(it)]); }
@@ -779,7 +785,7 @@ const mkSel = (k: string, opts: Array<[string | number, string]>, cur: string | 
 const numI = (k: string, v: number, stp: number, mn: number, mx: number): HTMLInputElement => h("input", "si", { "data-s": k, type: "number", step: stp, min: mn, max: mx, value: S(v) });
 const syncThemeUi = (): void => {
   if (!uThBtns.length) return;
-  uThBtns.forEach((b, i) => { const on = themePref === THS[i]; cl(b, "on", on); ar(b, "selected", S(on)); });
+  uThBtns.forEach((b, i) => { const on = themePref === THS[i]; cl(b, "on", on); ar(b, "checked", S(on)); });
 };
 const patchSettingsDrawer = (): void => {
   if (!uSet) return;
@@ -791,7 +797,7 @@ const patchSettingsDrawer = (): void => {
   if (sig === settingsSig) { syncThemeUi(); return; }
   settingsSig = sig;
   const fd = (l: string, c: HTMLElement): HTMLLabelElement => h("label", "sf", 0, sp("s t2", tr(l)), c), dOpt = (v: number): [number, string] => [v, v < 0 ? tr("Paused|暂停") : v ? fmtDur(v) : L(37)], z = isZh();
-  const thBtns = THS.map((th, i) => bt("", "thm", tr(["Follow Agy|跟随 Agy", "Light|浅色", "Dark|深色"][i]), th, { role: "radio", "aria-selected": S(themePref === th) }));
+  const thBtns = THS.map((th, i) => bt("", "thm", tr(["Follow Agy|跟随 Agy", "Light|浅色", "Dark|深色"][i]), th, { role: "radio", "aria-checked": S(themePref === th) }));
   const tsg = h("div", "cr-seg", { role: "radiogroup", "aria-label": tr("Theme|外观") }, ...thBtns);
   uThBtns = thBtns; syncThemeUi();
   const sels: Array<[string, string, Array<[string | number, string]>, string | number]> = [
@@ -819,6 +825,8 @@ const createRowEntry = (cid: string): RowEntry => {
   return [dv("cr-item", row, subs), row, [dt, tt, tok, meta, age, gtFill], subs];
 };
 
+const subCaches = new WeakMap<HTMLElement, SubCache>();
+
 const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[], map: Map<string, RowEntry>, activeId: string | null, showSubsTree: boolean): void => {
   if (!box) return;
   hd(box, !items.length);
@@ -844,26 +852,43 @@ const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[],
     ]);
     setTxt(age, fmtAge(it.sidebar_sort_ts || it.effective_last_active_ts || it.last_active_ts));
 
-    if (showSubsTree && !it.is_subagent) {
-      const actSubs = (it[K_SA] || []).filter((x) => x[K_ACT]);
-      hd(subsEl, !actSubs.length);
-      if (actSubs.length) {
-        const shown = actSubs.slice(0, 3), extra = actSubs.length - shown.length;
-        setCh(subsEl, [
-          ...shown.map((sub) => {
-            const spb = getLivePhaseBadge(sub), stTxt = spb ? spb.text : sub[K_ACT] ? tr("Running|运行中") : tr("Idle|空闲");
-            return h("div", "cr-sub", { role: "button", tabindex: 0, "data-a": "row", "data-i": sub.id, "aria-current": S(activeId === sub.id) },
-              sp(`dt ${getLiveDot(sub)}`),
-              sp("cr-sub-tt", `${sub.is_side_question ? `${L(30)} · ` : ""}${sub.agent_name || sub.title}`),
-              sp(`cr-sub-st${spb?.cls === "er" ? " er" : spb?.cls === "wn" ? " wn" : ""}`, stTxt),
-              sp("cr-sub-tok", fmtK(sub[K_LCT]))
-            );
-          }),
-          extra > 0 ? bt("cr-link cr-sub-more", "tab", isZh() ? `另外 ${extra} 个子代理` : `${extra} more subagent${extra === 1 ? "" : "s"}`, "subs") : null,
-        ]);
+    let sc = subCaches.get(subsEl);
+    if (!sc) { sc = { map: new Map(), more: null }; subCaches.set(subsEl, sc); }
+    const actSubs = showSubsTree && !it.is_subagent ? (it[K_SA] || []).filter((x) => x[K_ACT]) : [];
+    hd(subsEl, !actSubs.length);
+    const activeEl = D.activeElement as HTMLElement | null;
+    const focusedSub = activeEl && subsEl.contains(activeEl) && activeEl.dataset?.a === "row" ? activeEl.dataset.i : undefined;
+    const seenSub = new Set<string>();
+    const shown = actSubs.slice(0, 3), extra = actSubs.length - shown.length;
+    shown.forEach((sub, si) => {
+      seenSub.add(sub.id);
+      let sRec = sc!.map.get(sub.id);
+      if (!sRec) {
+        const sDt = sp("dt"), sTt = sp("cr-sub-tt"), sSt = sp("cr-sub-st"), sTok = sp("cr-sub-tok");
+        const sRow = h("div", "cr-sub", { role: "button", tabindex: 0, "data-a": "row", "data-i": sub.id }, sDt, sTt, sSt, sTok);
+        sRec = [sRow, sDt, sTt, sSt, sTok];
+        sc!.map.set(sub.id, sRec);
       }
-    } else {
-      hd(subsEl, 1);
+      const [sRow, sDt, sTt, sSt, sTok] = sRec;
+      const spb = getLivePhaseBadge(sub), stTxt = spb ? spb.text : sub[K_ACT] ? tr("Running|运行中") : tr("Idle|空闲");
+      ar(sRow, "current", S(activeId === sub.id));
+      setCls(sDt, `dt ${getLiveDot(sub)}`);
+      setTxt(sTt, `${sub.is_side_question ? `${L(30)} · ` : ""}${sub.agent_name || sub.title}`);
+      setCls(sSt, `cr-sub-st${spb?.cls === "er" ? " er" : spb?.cls === "wn" ? " wn" : ""}`);
+      setTxt(sSt, stTxt);
+      setTxt(sTok, fmtK(sub[K_LCT]));
+      if (subsEl.children[si] !== sRow) subsEl.insertBefore(sRow, subsEl.children[si] || null);
+    });
+    for (const [sid, sRec] of sc.map) if (!seenSub.has(sid)) { sRec[0].remove(); sc.map.delete(sid); }
+    if (focusedSub && !seenSub.has(focusedSub)) r.focus?.();
+    if (extra > 0) {
+      const mTxt = isZh() ? `另外 ${extra} 个子代理` : `${extra} more subagent${extra === 1 ? "" : "s"}`;
+      if (!sc.more) sc.more = bt("cr-link cr-sub-more", "tab", mTxt, "subs");
+      else setTxt(sc.more, mTxt);
+      if (subsEl.children[shown.length] !== sc.more) subsEl.insertBefore(sc.more, subsEl.children[shown.length] || null);
+    } else if (sc.more) {
+      sc.more.remove();
+      sc.more = null;
     }
     if (box.children[i] !== itemEl) box.insertBefore(itemEl, box.children[i] || null);
   });
@@ -1105,7 +1130,8 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
 }
 
 const ERT = { estimated_remaining_turns: 12 };
-const withBusy = async (key: string, fn: () => Promise<void>): Promise<void> => { if (!canCallTools) return; loadingKey = key; render(); try { await fn(); } catch { flashMicro(L(27)); } finally { loadingKey = ""; render(); } };
+let busyToken = 0;
+const withBusy = async (key: string, fn: () => Promise<void>): Promise<void> => { if (!canCallTools) return; const token = ++busyToken; loadingKey = key; render(); try { await fn(); } catch { flashMicro(L(27)); } finally { if (token === busyToken) loadingKey = ""; render(); } };
 const overviewSeq = new Map<string, number>();
 const fetchOverviewDatasets = async (cid: string): Promise<boolean> => {
   const seq = (overviewSeq.get(cid) ?? 0) + 1;
@@ -1243,8 +1269,9 @@ onD("click", async (ev) => {
 });
 onD("keydown", (ev) => {
   if (ev.key === "Escape") {
-    if (settingsOpen || confirmSendId || userSelectedId || !inspectorDismissed) {
-      settingsOpen = false; confirmSendId = userSelectedId = null; inspectorDismissed = true; render();
+    if (settingsOpen) { settingsOpen = false; render(); return; }
+    if (confirmSendId || userSelectedId || !inspectorDismissed) {
+      confirmSendId = userSelectedId = null; inspectorDismissed = true; render();
     }
     return;
   }

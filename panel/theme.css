@@ -180,7 +180,7 @@ button,.cr-row,.cr-sub{cursor:pointer}
 /* Segmented controls & Sub-views (§4.3) */
 .cr-seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:32px;padding:2px;gap:2px;border:1px solid var(--ln);border-radius:var(--r-ctl);background:var(--s2)}
 .cr-seg>button{font:500 var(--fs-b)/1 var(--sn);color:var(--t2);border-radius:4px;white-space:nowrap;padding:0 var(--sp-3);transition:background-color 160ms var(--ease),color 160ms var(--ease)}
-.cr-seg>button[aria-selected="true"]{background:var(--s1);color:var(--t1);box-shadow:var(--sh)}
+.cr-seg>button:is([aria-selected="true"],[aria-checked="true"]){background:var(--s1);color:var(--t1);box-shadow:var(--sh)}
 .cr-tabs{width:100%;max-width:440px}
 @container insp (max-width:519.98px){.cr-tabs{max-width:none}}
 
