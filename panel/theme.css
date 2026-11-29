@@ -124,15 +124,15 @@ button,.cr-row,.cr-sub{cursor:pointer}
 @container rail (max-width:340px){.cr-sub-st{display:none}}
 
 .cr-main[data-insp="0"] .cr-item{height:100%;display:flex;flex-direction:column;background:var(--s1);border:1px solid var(--ln);border-radius:var(--r-srf);overflow:hidden}
-.cr-main[data-insp="0"] .cr-row{flex:1;grid-template-rows:auto 1fr auto;border-top:0;min-height:0;padding:var(--sp-3) var(--sp-4);row-gap:var(--sp-1)}
+.cr-main[data-insp="0"] .cr-row{flex:1;grid-template-rows:auto 1fr;border-top:0;min-height:0;padding:var(--sp-3) var(--sp-4);row-gap:var(--sp-1)}
 .cr-main[data-insp="0"] .cr-row-meta,.cr-main[data-insp="0"] .cr-row-age{align-self:start}
 .cr-main[data-insp="0"] .cr-row-tt{font-size:var(--fs-m);font-weight:600}
-.cr-main[data-insp="0"] .cr-row-gt{display:block;grid-column:2 / 4;grid-row:3;align-self:end;position:relative;height:4px;margin-top:var(--sp-2);border-radius:2px;background:var(--s2)}
+.cr-main[data-insp="0"] .cr-row-gt{display:block;flex-shrink:0;position:relative;height:4px;margin:0 var(--sp-4) var(--sp-3);border-radius:2px;background:var(--s2)}
 .cr-main[data-insp="0"] .cr-row-gt>i{position:absolute;inset:0 auto 0 0;border-radius:2px;background:var(--ac)}
-.cr-main[data-insp="0"] .cr-row[data-tone="wn"] .cr-row-gt>i{background:var(--wn)}
-.cr-main[data-insp="0"] .cr-row[data-tone="er"] .cr-row-gt>i{background:var(--er)}
+.cr-main[data-insp="0"] .cr-item[data-tone="wn"] .cr-row-gt>i{background:var(--wn)}
+.cr-main[data-insp="0"] .cr-item[data-tone="er"] .cr-row-gt>i{background:var(--er)}
 .cr-main[data-insp="0"] .cr-subs,.cr-sub-foot{display:none}
-.cr-main[data-insp="0"] .cr-sub-foot:not([hidden]){display:flex;align-items:center;gap:6px;margin-top:auto;padding:var(--sp-2) var(--sp-4);border-top:1px solid var(--l2);font-size:var(--fs-s);color:var(--t2)}
+.cr-main[data-insp="0"] .cr-sub-foot:not([hidden]){display:flex;align-items:center;gap:6px;padding:var(--sp-2) var(--sp-4);border-top:1px solid var(--l2);font-size:var(--fs-s);color:var(--t2)}
 .cr-sub-foot .k{color:var(--t1);font-weight:500;white-space:nowrap}
 .cr-sub-foot .m{color:var(--t3);white-space:nowrap;margin-left:auto}
 

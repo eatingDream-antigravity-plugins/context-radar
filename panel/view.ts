@@ -820,9 +820,9 @@ const patchSettingsDrawer = (): void => {
 
 const createRowEntry = (cid: string): RowEntry => {
   const dt = sp("dt"), tt = sp("cr-row-tt"), tok = sp("cr-row-tok"), meta = sp("cr-row-meta"), age = sp("cr-row-age"), gtFill = h("i"), gt = h("span", "cr-row-gt", { "aria-hidden": "true" }, gtFill);
-  const row = h("div", "cr-row", { role: "button", tabindex: 0, "data-a": "row", "data-i": cid }, dt, tt, tok, meta, age, gt);
+  const row = h("div", "cr-row", { role: "button", tabindex: 0, "data-a": "row", "data-i": cid }, dt, tt, tok, meta, age);
   const subs = hdv("cr-subs"), subFoot = hdv("cr-sub-foot");
-  return [dv("cr-item", row, subs, subFoot), row, [dt, tt, tok, meta, age, gtFill, subFoot], subs];
+  return [dv("cr-item", row, subs, subFoot, gt), row, [dt, tt, tok, meta, age, gtFill, subFoot], subs];
 };
 
 const subCaches = new WeakMap<HTMLElement, SubCache>();
@@ -836,6 +836,7 @@ const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[],
     let rec = map.get(cid); if (!rec) { rec = createRowEntry(cid); map.set(cid, rec); }
     const [itemEl, r, [dt, tt, tok, meta, age, gtFill, subFoot], subsEl] = rec;
     const lim = getLim(it), ctx = num(it[K_LCT]), pct = clp(it.context_pct ?? (ctx / lim) * 100), tg = getTriage(it), pb = getLivePhaseBadge(it);
+    sa(itemEl, "data-tone", tg.tone);
     sa(r, "data-tone", tg.tone);
     ar(r, "current", S(activeId === cid));
     setCls(dt, `dt ${getLiveDot(it)}`);
