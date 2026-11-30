@@ -125,7 +125,6 @@ jobs:
           cp docs/ai-guide.md "$STAGE/docs/ai-guide.md"
           ARCHIVE="context-radar-mcp-${TAG}-${TARGET}.tar.gz"
           tar -C "$STAGE" -czf "${OUT}/${ARCHIVE}" .
-          (cd "$OUT" && sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256" && cat "${ARCHIVE}.sha256")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-${{ env.TARGET }}
@@ -187,7 +186,6 @@ jobs:
             cp docs/ai-guide.md "$STAGE/docs/ai-guide.md"
             ARCHIVE="context-radar-mcp-${TAG}-${TARGET}.tar.gz"
             COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "${OUT}/${ARCHIVE}" .
-            (cd "$OUT" && shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256" && cat "${ARCHIVE}.sha256")
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -215,7 +213,7 @@ jobs:
         with:
           path: dist-artifacts
           merge-multiple: true
-      - name: Upload release tarballs and checksums
+      - name: Upload release tarballs
         run: |
           ls -la dist-artifacts
-          gh release upload "$TAG" -R "$REPO" dist-artifacts/*.tar.gz dist-artifacts/*.tar.gz.sha256 --clobber
+          gh release upload "$TAG" -R "$REPO" dist-artifacts/*.tar.gz --clobber

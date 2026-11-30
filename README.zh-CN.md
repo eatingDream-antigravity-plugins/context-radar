@@ -45,7 +45,7 @@ Context Radar 在 Antigravity 侧边栏实时显示每个会话、子代理和�
 curl -fsSL https://raw.githubusercontent.com/eatingDream-antigravity-plugins/context-radar/main/scripts/install.sh | sh
 ```
 
-<sub>安装脚本自动校验发行版 SHA-256 · 在 Antigravity 内自动热刷新 MCP 服务（外部终端可加 `--reload`，跳过可加 `--no-reload`）· 支持 macOS（Apple Silicon / Intel）与 Linux `x86_64` · 可用 `CONTEXT_RADAR_VERSION=vX.Y.Z` 指定版本 · 随时可用 `... | sh -s -- --uninstall` 干净卸载。</sub>
+<sub>在 Antigravity 内自动热刷新 MCP 服务（外部终端可加 `--reload`，跳过可加 `--no-reload`）· 支持 macOS（Apple Silicon / Intel）与 Linux `x86_64` · 可用 `CONTEXT_RADAR_VERSION=vX.Y.Z` 指定版本 · 随时可用 `... | sh -s -- --uninstall` 干净卸载。</sub>
 
 重载 Antigravity 后在侧边栏打开 **Context Radar**，或直接问你的 Agent：
 

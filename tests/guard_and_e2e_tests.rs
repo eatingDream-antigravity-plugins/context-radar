@@ -782,7 +782,7 @@ fn test_install_script_hardening_semver_symlinks_and_curl_stdin() {
     let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let install_sh = repo_root.join("scripts/install.sh");
 
-    // Build a valid staged tarball + sha256 matching current OS/arch
+    // Build a valid staged tarball matching current OS/arch
     let stage = td.path().join("stage_src");
     fs::create_dir_all(stage.join("bin")).unwrap();
     fs::create_dir_all(stage.join("panel/dist")).unwrap();
@@ -818,17 +818,7 @@ fn test_install_script_hardening_semver_symlinks_and_curl_stdin() {
         .unwrap();
     assert!(tar_status.success());
 
-    let sha_out = Command::new("shasum")
-        .args(["-a", "256", archive.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(sha_out.status.success());
-    let sha_line = String::from_utf8_lossy(&sha_out.stdout);
-    let sha_hex = sha_line.split_whitespace().next().unwrap();
-    let sha_file = td.path().join("pkg.tar.gz.sha256");
-    fs::write(&sha_file, format!("{sha_hex}  pkg.tar.gz\n")).unwrap();
-
-    // Mock curl that serves the archive/sha256 and logs argv + stdin on RefreshMcpServers
+    // Mock curl that serves the archive and logs argv + stdin on RefreshMcpServers
     let mock_bin = td.path().join("mock_bin");
     fs::create_dir_all(&mock_bin).unwrap();
     let curl_argv_log = td.path().join("curl_argv.log");
@@ -854,10 +844,6 @@ case "$*" in
     fi
     exit 0
     ;;
-  *.sha256*)
-    cp "{}" "$out"
-    exit 0
-    ;;
   *.tar.gz*)
     cp "{}" "$out"
     exit 0
@@ -867,7 +853,6 @@ exit 1
 "#,
             curl_argv_log.display(),
             curl_stdin_log.display(),
-            sha_file.display(),
             archive.display()
         ),
     )
