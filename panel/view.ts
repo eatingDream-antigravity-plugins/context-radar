@@ -321,7 +321,7 @@ Keep going|先不压缩
 Ready|就绪
 Opening…|正在打开…
 Auto handoff|自动接续
-Auto (no subagents running)|无子代理时自动
+Auto-run when ready|满足条件时自动执行
 ✓ Reminder copied|✓ 提醒已复制
 Subagents running|子代理运行中
 Compacting…|正在压缩…
@@ -367,6 +367,7 @@ DE.lang = lang;
 
 const isZh = (): boolean => lang === "zh-CN", L = (i: number): string => I18N[i][+isZh()], tr = (e: string): string => e.split("|")[+isZh()];
 const subTxt = (n: number): string => (isZh() ? `${n} 个子代理` : `${n} subagent${n === 1 ? "" : "s"}`);
+const subRunTxt = (n: number): string => (isZh() ? `${n} 个子代理运行中` : `${n} subagent${n === 1 ? "" : "s"} running`);
 
 const CM = "cr-cap-msg", HC = "handoff_card", HB = "handoff_blocked", DB = "dashboard", AG_M = "com.google.antigravity/message";
 const K_CID = "conversation_id", K_HCID = "handoff_conversation_id", K_AAH = "allow_auto_handoff", K_RSC = ["running", "subagent", "count"].join("_") as "running_subagent_count", K_LCT = "latest_context_tokens";
@@ -435,6 +436,8 @@ const safeLvl = (l: unknown): SafeLevel => (l === "critical" || l === "warn" ? l
 const setCls = (e: Element | null | undefined, c: string): void => { if (e && e.className !== c) e.className = c; };
 const setTxt = (e: Node | null | undefined, v: unknown): void => { const s = S(v ?? ""); if (e && e.textContent !== s) e.textContent = s; };
 const sa = (e: Element | null | undefined, k: string, v: unknown): void => { const s = S(v); if (e && e.getAttribute?.(k) !== s) e.setAttribute(k, s); };
+const setViewAttr = (v: string): void => { if (DE.dataset) DE.dataset.view = v; sa(DE, "data-view", v); };
+if (viewMode === HC) setViewAttr("handoff");
 const ar = (e: Element | null | undefined, k: string, v: unknown): void => sa(e, `aria-${k}`, v);
 const hd = (e: HTMLElement | null | undefined, b: unknown): void => { if (e) e.hidden = !!b; };
 const hdA = (...a: Array<HTMLElement | null | undefined>): void => a.forEach((e) => hd(e, 1));
@@ -588,7 +591,7 @@ const buildSubTray = (it: SessionItem): HTMLDivElement => {
   const actionBtns: HTMLButtonElement[] = [
     mkB("", "cc", L(2)),
     ok ? mkB("s", "up", L(ds ? 0 : 22), cid, { disabled: ds }) : null,
-    ok && canMessage && !rs && sameWs(it[K_WS], it[K_WSS]) ? mkB(pc0(ok && !bnrPri), "ul", L(12), cid, { disabled: ds }) : null,
+    ok && canMessage && sameWs(it[K_WS], it[K_WSS]) ? mkB(pc0(ok && !bnrPri), "ul", L(12), cid, { disabled: ds }) : null,
     (it[K_SC] || tg.tier === "critical") && !jc && it[K_IS] ? mkB("s", "csr", tr("Copy handoff note|复制接续说明"), cid) : null,
     (it[K_SC] || tg.tier === "critical") && !jc && !it[K_IS] && dm ? (
       confirmSendId === cid ? mkB(pc0(!bnrPri), "yes", tr("Confirm|确认"), cid) : mkB(`s ${CM}`, "ask", tr("Remind|提醒"), cid)
@@ -725,6 +728,7 @@ const patchInspector = (ins: InspState, it: SessionItem | null, cwN = 0, showCw 
 const clearMaps = (): void => { rowNodes.clear(); pinNodes.clear(); };
 
 const ensureDashboardMount = (root: HTMLElement): void => {
+  setViewAttr(DB);
   if (mountedMode === DB && ui) return;
   clearMaps(); mountedMode = DB;
   const [emb, dot] = mkEmb();
@@ -755,7 +759,7 @@ const ensureDashboardMount = (root: HTMLElement): void => {
   ui = { insp: uInsp[0] };
 };
 
-const ensureHandoffMount = (root: HTMLElement): void => { if (mountedMode === HC && ui) return; clearMaps(); lastHandoffSig = ""; mountedMode = HC; uHl = dv(""); setCh(root, [h("div", "c sh", 0, uHl)]); ui = { insp: null }; };
+const ensureHandoffMount = (root: HTMLElement): void => { setViewAttr("handoff"); if (mountedMode === HC && ui) return; clearMaps(); lastHandoffSig = ""; mountedMode = HC; uHl = dv("cr-ho"); setCh(root, [uHl]); ui = { insp: null }; };
 
 const patchBannerSlot = (): void => {
   const [bnr, bDt, bTt, bId, bBg, bDs, bBd, bAc] = uB;
@@ -772,10 +776,10 @@ const patchBannerSlot = (): void => {
   if (!g) return;
   const gid = g[K_GID] || "", nc = g[K_HCID] || "", cs = g[K_CS] || "", cid = g[K_CID], isCmp = g.kind === "compact";
   const busy = busyGrantId === gid, rs = num(g[K_RSC]), cDone = cs === "sent" || cs === "acp_compacted", done = !!(nc || cDone);
-  const canN = !done && !rs && !busy && canCallTools && !!gid, canC = canN && !!g[K_CC] && canDirectCid(cid, g[K_WS], g[K_WSS]);
-  bnrPri = canC || canN; setK(done ? "ok" : rs > 0 ? "wn" : "in"); setCls(bDt, `dt ${done || !rs ? "run" : "wait"}`);
+  const canN = !done && !busy && canCallTools && !!gid, canC = canN && !!g[K_CC] && canDirectCid(cid, g[K_WS], g[K_WSS]);
+  bnrPri = canC || canN; setK(done ? "ok" : "in"); setCls(bDt, "dt run");
   setTxt(bTt, L(nc ? 15 : cDone ? 16 : isCmp ? 17 : 18)); patchId(bId, cid, !!cid, true);
-  setCls(bBg, `cr-pill ${done ? "ok" : rs > 0 ? "wn" : "ok"}`); setTxt(bBg, done ? L(39) : rs > 0 ? subTxt(rs) : busy ? L(isCmp ? 10 : 5) : L(38));
+  setCls(bBg, `cr-pill ${done ? "ok" : rs > 0 ? "in" : "ok"}`); setTxt(bBg, done ? L(39) : busy ? L(isCmp ? 10 : 5) : rs > 0 ? subRunTxt(rs) : L(4));
   bDs.dataset.i = gid;
   const sig = S([lang, gid, nc, cs, busy, rs, canC, canN, copiedId, g.preserve_points, g.resume_task]);
   if (sig !== uB[8]) { uB[8] = sig; const ls = relayNotes(g), bs = relayBtns(g, false, canC, canN, gid); hd(bBd, !ls.length); setCh(bBd, ls); hd(bAc, !bs.length); setCh(bAc, bs); }
@@ -928,15 +932,15 @@ const patchRowList = (box: HTMLElement | null | undefined, items: SessionItem[],
 
 const isHandoffLocked = (): boolean => /^(sen|com|old)/.test(handoffStatus);
 const patchHandoffView = (): void => {
-  const c = handoffCard, sig = c ? S([lang, c.mode, c.blocked, c[K_GID], handoffStatus, c[K_HCID], c[K_CS], copiedId, microMsg, canCallTools]) : lang;
+  const c = handoffCard, sig = c ? S([lang, c.mode, c.blocked, c[K_GID], handoffStatus, c[K_HCID], c[K_CS], c[K_RSC], copiedId, microMsg, canCallTools]) : lang;
   if (sig === lastHandoffSig) return;
   lastHandoffSig = sig;
   if (!c) return setCh(uHl, [dv("cd em", mkEmb(0, 1)[0], dv("", L(0)))]);
   const card = (dc: string | 0, tt: string, bc: string, bt0: string, ns: DomChild[], as: DomChild[]): HTMLDivElement => dv("cd", dv("jb", dv("r f", mkEmb(dc)[0], sp("wm e", tt), mkId(c[K_CID], 1)), sp(`cr-pill ${bc}`, bt0)), ns.length ? dv("c g4 t2", ...ns) : null, as.length ? dv("ac je bt0 abg", ...as) : null);
   if (c.mode === HB || c.blocked) return setCh(uHl, [card(0, L(13), "in", L(3), (c.reasons || []).map((r) => dv("wr", `· ${r}`)), [])]);
   const rs = num(c[K_RSC]), done = handoffStatus === "sent" || handoffStatus === "compacted", isCmp = c.kind === "compact", rL = L(isCmp ? 10 : 5);
-  const [bCls, bTxt] = ({ sending: ["wn", rL], sent: ["ok", L(15)], compacted: ["ok", L(16)], old: ["ok", L(14)] } as Record<string, [string, string]>)[handoffStatus] || ["in", handoffStatus === "pending" && c[K_AAH] ? rL : rs > 0 ? subTxt(rs) : L(4)];
-  const canA = !c[K_HCID] && !rs && !isHandoffLocked() && canCallTools && !!c[K_GID];
+  const [bCls, bTxt] = ({ sending: ["wn", rL], sent: ["ok", L(15)], compacted: ["ok", L(16)], old: ["ok", L(14)] } as Record<string, [string, string]>)[handoffStatus] || ["in", handoffStatus === "pending" && c[K_AAH] ? rL : rs > 0 ? subRunTxt(rs) : L(4)];
+  const canA = !c[K_HCID] && !isHandoffLocked() && canCallTools && !!c[K_GID];
   setCh(uHl, [card(done ? "run" : "wait", isCmp ? L(17) : L(42), bCls, bTxt, relayNotes(c, c.scratch_note_path), [...relayBtns(c, true, canA && !!c[K_CC], canA), microMsg && sp("mi", microMsg)].filter(Boolean))]);
 };
 
@@ -1041,14 +1045,13 @@ async function executeDispatch(p: PendingGrant, claimMode: string, isInline: boo
   const fail = (m: string): void => { if (isInline) handoffStatus = "manual"; m ? flashMicro(m) : render(); }, mf = (m: string): void => fail(isMan ? m : ""), ow = L(23);
   if (!canMessage || (isCmp && !isInline && !canDirectCid(cid, ws, p[K_WSS]))) { if (isMan) await cpCompact(cmd); return fail(""); }
   if (!isInline && !sameWs(ws, p[K_WSS])) { if (isMan) await copyText(cmd); return mf(ow); }
-  if ((p[K_RSC] || 0) > 0) return mf(L(9));
   if (!canCallTools || !gid) { if (isMan) await cpCompact(cmd); return mf(L(14)); }
   try {
     const sc = await uiSc<ClaimGrantPayload>({ action: "claim_grant", [K_GID]: gid, [K_CID]: cid, [K_WS]: isInline ? ws || dws : dws || ws, claim_mode: claimMode });
     if (!sc?.claimed) {
       const r = sc?.reason || "";
       if (isInline) { if (sc?.[K_HCID] && handoffCard) { handoffCard[K_HCID] = sc[K_HCID]; handoffStatus = "sent"; } else { handoffStatus = /^(already_|session_adv)/.test(r) ? "old" : "manual"; } return render(); }
-      return mf(r === "running_subagents_active" ? L(9) : r.endsWith("mismatch") ? ow : L(14));
+      return mf(r.endsWith("mismatch") ? ow : L(14));
     }
   } catch { return mf(L(27)); }
   isInline ? (handoffStatus = "sending") : (busyGrantId = gid || "pending"); render();
@@ -1071,7 +1074,7 @@ function canAutoRelay(p: PendingGrant | null | undefined, isInline: boolean): st
   const isCmp = p.kind === "compact", gid = p[K_GID], cid = p[K_CID];
   if (isCmp ? (!p[K_CC] || p.acp_proxy_active) : !p[K_HP]) return "";
   if (!isInline && (isCmp ? !canDirectCid(cid, p[K_WS], p[K_WSS]) : (!sameWs(p[K_WS], p[K_WSS]) || (ownerCid ? ownerCid !== cid : (!snapshot?.[K_DW] || num(snapshot?.summary?.running_main_count) > 1))))) return "";
-  if (!(isInline ? !!p[K_AAH] : !!(allowAutoHandoff && p[K_AAH] !== false)) || p.auto_fire === false || p.claimed || p[K_HCID] || p[K_CS] || (p[K_RSC] ?? 0) > 0 || attemptedGrants.has(gid)) return "";
+  if (!(isInline ? !!p[K_AAH] : !!(allowAutoHandoff && p[K_AAH] !== false)) || p.auto_fire === false || p.claimed || p[K_HCID] || p[K_CS] || attemptedGrants.has(gid)) return "";
   return isCmp ? "auto_compact" : "auto_handoff";
 }
 
@@ -1085,7 +1088,7 @@ function maybeAutoRelay(p: PendingGrant | null | undefined, isInline: boolean): 
   autoCmpTimer = st(() => {
     autoCmpTimer = null;
     const cur = isInline ? handoffCard : pg();
-    if (!cur || cur[K_GID] !== gid || cur.claimed || cur[K_CS] || cur[K_HCID] || (cur[K_RSC] ?? 0) > 0 || (isInline && isHandoffLocked())) return;
+    if (!cur || cur[K_GID] !== gid || cur.claimed || cur[K_CS] || cur[K_HCID] || (isInline && isHandoffLocked())) return;
     if (D.hidden) { attemptedGrants.delete(gid); return; }
     void executeDispatch(cur, mode, isInline, true);
   }, isInline ? 1500 : 2000);
@@ -1377,7 +1380,7 @@ bridge.ontoolresult = (result) => {
   if (sc && (m === HC || m === HB)) {
     viewMode = HC; handoffCard = sc; if (sc[K_CID]) ownerCid = sc[K_CID]; syncLoc(sc.lang);
     if (typeof sc[K_AAH] === "boolean") allowAutoHandoff = sc[K_AAH];
-    handoffStatus = m === HB ? "blocked" : sc[K_AAH] && sc.auto_fire !== false && !sc[K_RSC] && !sc.acp_proxy_active ? "pending" : "manual";
+    handoffStatus = m === HB ? "blocked" : sc[K_AAH] && sc.auto_fire !== false && !sc.acp_proxy_active ? "pending" : "manual";
     loadingInitial = false; cancelPoll(); render(); if (m === HC) maybeAutoRelay(sc, true);
   } else if (sc && m === K_SN0) {
     viewMode = DB; loadingInitial = false; errorText = ""; lastSyncTs = now(); ++pollSeq;

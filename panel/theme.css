@@ -1,5 +1,12 @@
 :root{--fs-s:12px;--fs-b:13px;--fs-m:15px;--fs-xl:28px;--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--r-ctl:6px;--r-srf:10px;--ease:cubic-bezier(.22,1,.36,1)}
 html,body{font-size:var(--fs-b)}
+html[data-view="handoff"],html[data-view="handoff"] body{background:transparent!important;min-height:0!important}
+html[data-view="handoff"] .boot-frame{display:none!important}
+.cr-ho{margin:0;padding:0;width:100%}
+.cr-ho>.cd{padding:7px 12px;gap:4px}
+.cr-ho .t2{font-size:var(--fs-s);line-height:1.35}
+.cr-ho .bt0{padding-top:5px}
+.cr-ho .bt{height:26px;min-height:26px;font-size:var(--fs-s);padding:0 10px}
 html:not([data-can-msg="1"]) .cr-cap-msg,html[data-ct="0"] .ct0{display:none!important}
 :disabled{opacity:.48;pointer-events:none}
 button{font:inherit;color:inherit;background:0 0;border:0}
@@ -213,5 +220,6 @@ button,.cr-row,.cr-sub{cursor:pointer}
 
 @media(min-width:521px){.sh{max-width:960px;padding:12px 16px 20px}}
 @media(min-width:1025px){.sh{max-width:1408px;padding:16px 24px 28px}}
-@media(max-width:520px){.bt,.sw{min-height:34px}.abg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%}.abg>:last-child:nth-child(odd){grid-column:1/-1}.abg>.bt,.abg>.sw{width:100%;justify-content:center}}
+@media(max-width:520px){:not(.cr-ho)>.bt,.sw{min-height:34px}}
+@media(max-width:379.98px){.abg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%}.abg>:last-child:nth-child(odd){grid-column:1/-1}.abg>.bt,.abg>.sw{width:100%;justify-content:center}}
 @media(max-width:360px){.hd h1{display:none}.sgr{grid-template-columns:1fr}}

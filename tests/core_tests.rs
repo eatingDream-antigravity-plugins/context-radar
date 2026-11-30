@@ -496,16 +496,19 @@ fn test_generic_tiers_and_hard_gates() {
         "subagent_handoff"
     );
 
-    // 3) Block when running subagents > 0 (even at urgent context!)
+    // 3) Running subagents / /btw side-threads do NOT block /compact (post-compact recall preserves continuity)
     let mut busy = base.clone();
     busy.latest_context_tokens = 450_000;
+    busy.checkpoint_count = 1;
+    busy.turns_since_compact = 25;
+    busy.recent_cold_rebuild = false;
     busy.running_subagent_count = 2;
     let busy_gate = evaluate_handoff_gate(Some(&busy), 20, &mut rates);
-    assert!(!busy_gate.allowed);
-    assert!(busy_gate
-        .reasons
-        .iter()
-        .any(|r| r.contains("subagent") || r.contains("子代理")));
+    assert!(busy_gate.allowed);
+    assert!(busy_gate.reasons.is_empty());
+    let busy_plan = prepare_handoff_plan(Some(&busy), 20, 0, &mut rates);
+    assert!(busy_plan.gate_allowed);
+    assert_eq!(busy_plan.action, "active_full_compact");
 
     // 4) Allow healthy high-context main with 0 running subagents
     let mut ok = base.clone();
@@ -1359,15 +1362,9 @@ fn test_relay_grant_lifecycle_anti_replay_and_workspace_scoping() {
     );
 
     gs.update_settings(Some(true)).unwrap();
-    assert_eq!(
-        gs.claim_grant(&grant.grant_id, Some(40), Some(0), Some(1), true)
-            .reason
-            .as_deref(),
-        Some("running_subagents_active")
-    );
-
-    let ok = gs.claim_grant(&grant.grant_id, Some(40), Some(0), Some(0), true);
+    let ok = gs.claim_grant(&grant.grant_id, Some(40), Some(0), Some(1), true);
     assert!(ok.claimed);
+    assert_eq!(ok.running_subagent_count, Some(1));
 
     // Anti-replay check
     assert_eq!(
@@ -1645,6 +1642,7 @@ fn test_ssr_boot_data_injection_xss_escaping_and_digest_dedup() {
         .unwrap();
     let h_html = r_handoff["result"]["contents"][0]["text"].as_str().unwrap();
     assert!(h_html.contains("window.__CONTEXT_RADAR_BOOT__={"));
+    assert!(h_html.contains(r#"<html data-view="handoff""#));
     assert!(h_html.contains(r#""view":"handoff""#));
     assert!(h_html.contains(r#""lang":"#));
 
@@ -3370,8 +3368,8 @@ fn test_summary_and_turn_read_errors_fail_closed_and_manual_claim_checks_subagen
         )
         .unwrap();
 
-    // 2. Default "manual" claim_mode MUST enforce running_subagent_count check!
-    let manual_blocked = daemon
+    // 2. Active subagents are informational and do NOT block claim_grant; live count is returned on claim
+    let manual_with_subs = daemon
         .handle_request(&json!({
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": {
@@ -3386,13 +3384,31 @@ fn test_summary_and_turn_read_errors_fail_closed_and_manual_claim_checks_subagen
         }))
         .unwrap();
     assert_eq!(
-        manual_blocked["result"]["structuredContent"]["claimed"],
-        json!(false)
+        manual_with_subs["result"]["structuredContent"]["claimed"],
+        json!(true)
     );
     assert_eq!(
-        manual_blocked["result"]["structuredContent"]["reason"],
-        json!("running_subagents_active")
+        manual_with_subs["result"]["structuredContent"]["running_subagent_count"],
+        json!(1)
     );
+
+    let grant2 = daemon
+        .grants
+        .create_grant_scoped(
+            "Keep state 2",
+            "Resume 2",
+            true,
+            main_cid,
+            "/ws/a",
+            &["/ws/a".into()],
+            1,
+            0,
+            "handoff",
+            "",
+            "Main",
+            Lang::En,
+        )
+        .unwrap();
 
     // 3. Inject summary query error: try_read_summaries fails, does NOT advance DB stamp,
     //    preserves prior display cache, AND claim_grant fails closed with telemetry_read_error!
@@ -3417,7 +3433,7 @@ fn test_summary_and_turn_read_errors_fail_closed_and_manual_claim_checks_subagen
                 "name": "context_radar_ui_action",
                 "arguments": {
                     "action": "claim_grant",
-                    "grant_id": grant.grant_id,
+                    "grant_id": grant2.grant_id,
                     "conversation_id": main_cid,
                     "claim_mode": "manual_handoff"
                 }
@@ -3461,7 +3477,7 @@ fn test_summary_and_turn_read_errors_fail_closed_and_manual_claim_checks_subagen
                 "name": "context_radar_ui_action",
                 "arguments": {
                     "action": "claim_grant",
-                    "grant_id": grant.grant_id,
+                    "grant_id": grant2.grant_id,
                     "conversation_id": main_cid,
                     "claim_mode": "manual_handoff"
                 }

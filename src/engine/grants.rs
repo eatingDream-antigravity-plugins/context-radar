@@ -963,22 +963,6 @@ impl RelayGrantStore {
             }
         }
 
-        if let Some(subs) = running_subagent_count {
-            if subs > 0 {
-                return ClaimOutcome {
-                    claimed: false,
-                    reason: Some("running_subagents_active".into()),
-                    grant_id: None,
-                    conversation_id: None,
-                    workspace: None,
-                    compact_command: None,
-                    handoff_prompt: None,
-                    handoff_conversation_id: None,
-                    running_subagent_count: Some(subs),
-                };
-            }
-        }
-
         if require_auto_handoff {
             if !allow_auto {
                 return ClaimOutcome::denied("auto_handoff_disabled");
@@ -999,7 +983,7 @@ impl RelayGrantStore {
             compact_command: Some(rec.compact_command.clone()),
             handoff_prompt: Some(rec.handoff_prompt.clone()),
             handoff_conversation_id: None,
-            running_subagent_count: None,
+            running_subagent_count,
         };
         if self.save(&data).is_err() {
             return ClaimOutcome::denied("storage_error");

@@ -13,7 +13,7 @@ description: >-
 1. `context_radar_overview({ action?, if_digest?, fresh?, conversation_id?, limit?, show_history?, include_archived?, workspace_filter? })` — Opens the live panel and returns status (`ready`/`running`/`waiting`/`error`), headroom, thinking share, speed, cost, cache misses, subagents, and `/btw` asides. Pass `conversation_id` to bind direct `ui/message` actions to the owning session.
 2. `context_radar_turns({ conversation_id?, limit? })` — Per-turn context size, thinking vs. response split, cache hit rate, cache-miss attribution (`turn_start_cold`, `mid_loop_cold`, `post_compact_cold`), latency, speed, and cost.
 3. `context_radar_hotspots({ conversation_id?, mode?: "hotspots" | "distill", start_step?, end_step?, save_note?, top_k? })` — `hotspots` locates top context-growth steps since the last checkpoint; `distill` writes a `<600`-token summary (`save_note: true` saves to `scratch/` without touching the live cache).
-4. `radar_prepare_handoff({ conversation_id?, estimated_remaining_turns?, upcoming_noisy_tokens? })` — Evaluates model budget tier, checkpoint cooldown, recent-rebuild protection, running subagents, and break-even turns.
+4. `radar_prepare_handoff({ conversation_id?, estimated_remaining_turns?, upcoming_noisy_tokens? })` — Evaluates model budget tier, checkpoint cooldown, recent-rebuild protection, break-even turns, and active subagent count (informational; active subagents do not block in-place `/compact`).
 5. `radar_commit_handoff({ preserve_points, resume_task?, scratch_note_path?, conversation_id?, estimated_remaining_turns?, auto_fire?, kind?: "handoff" | "compact" })` — Runs hard gates and issues a scoped single-use grant for `/compact` (`kind: "compact"`) or a fresh chat (`kind: "handoff"`, `target: "new"`). Pass `auto_fire: false` during interactive Q&A. Under `agy` CLI / ACP (`acp-proxy` / `acp-run`), call `kind: "compact", auto_fire: true` and end the turn cleanly for unattended in-place compaction.
 
 ## Configuration (`settings.json`)
@@ -32,7 +32,7 @@ description: >-
 - **Protect warm caches**: Batch reads and tests in parallel; before compacting, save key points with `context_radar_hotspots(mode: "distill", save_note: true)` or isolate noisy exploration in a subagent.
 - **Budget defaults**: On a `512k` window, global defaults are `300k / 360k / 430k` (warn / compact / critical), aligned with each model tier's `urgent_ctx`.
 - **Respect hard gates & boundaries**: Call `radar_commit_handoff` only at a clean milestone once `radar_prepare_handoff` reports `gate_allowed: true`.
-- **Subagents & asides**: Neither has a `/compact` input box — wrap up subagents and continue in a fresh worker; handle `/btw` asides from their parent chat.
+- **Subagents & asides**: Active subagents and `/btw` asides do not block main-chat `/compact` (post-compact recall preserves continuity); subagents/asides themselves have no `/compact` input box, so wrap up subagents in a fresh worker and handle `/btw` asides from their parent chat.
 - **Command waiting**: Pass `WaitMsBeforeAsync: 10000` for normal `run_command` calls (`IsDaemon: true` for long-running servers/watchers); the `PreToolUse` guard exempts daemons automatically.
 
 ## Cross-Client Setup
