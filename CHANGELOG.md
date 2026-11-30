@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.6](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.5...v1.7.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* **settings,tiers:** cover ui/alias schema and lower heavy reasoning tiers ([#65](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/65)) ([8bbb332](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/8bbb3322a882dffb3beb6238e9cbb4e1692817ee))
+
 ## [1.7.5](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.4...v1.7.5) (2026-11-30)
 
 
