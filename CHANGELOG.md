@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.0](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.8...v1.8.0) (2026-11-30)
+
+
+### Features
+
+* **panel:** extract shared mountContextView for Agy Deck embedding ([#71](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/71)) ([d9cfd1d](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/d9cfd1d6073cab6a2093f11c819b82897788dbb3))
+
 ## [1.7.8](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.7...v1.7.8) (2026-11-30)
 
 
