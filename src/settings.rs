@@ -736,6 +736,14 @@ fn str_vec_lower(v: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+fn resolve_auto_handoff_flag(candidates: [Option<&Value>; 4]) -> Option<bool> {
+    candidates
+        .into_iter()
+        .flatten()
+        .next()
+        .map(|cand| cand.as_bool().unwrap_or(false))
+}
+
 pub fn parse_settings_value(raw: &Value, source_path: &str, generation: u64) -> Settings {
     let Some(obj) = raw.as_object() else {
         return Settings {
@@ -1024,20 +1032,12 @@ pub fn parse_settings_value(raw: &Value, source_path: &str, generation: u64) -> 
         })
         .map(|v| if v < 0 { -1 } else { v.min(3600) })
         .unwrap_or(0);
-    let allow_auto_handoff = ui_obj
-        .and_then(|o| o.get("allow_auto_handoff"))
-        .and_then(Value::as_bool)
-        .or_else(|| {
-            ctx_obj
-                .and_then(|o| o.get("allow_auto_handoff"))
-                .and_then(Value::as_bool)
-        })
-        .or_else(|| {
-            ctx_obj
-                .and_then(|o| o.get("auto_handoff"))
-                .and_then(Value::as_bool)
-        })
-        .or_else(|| obj.get("allow_auto_handoff").and_then(Value::as_bool));
+    let allow_auto_handoff = resolve_auto_handoff_flag([
+        ui_obj.and_then(|o| o.get("allow_auto_handoff")),
+        ctx_obj.and_then(|o| o.get("allow_auto_handoff")),
+        ctx_obj.and_then(|o| o.get("auto_handoff")),
+        obj.get("allow_auto_handoff"),
+    ]);
     let theme = ui_obj
         .and_then(|o| o.get("theme"))
         .or_else(|| obj.get("theme"))
@@ -1695,6 +1695,18 @@ mod tests {
         let root_fallback = serde_json::json!({ "allow_auto_handoff": false });
         assert_eq!(
             parse_settings_value(&root_fallback, "test", 1)
+                .ui
+                .allow_auto_handoff,
+            Some(false)
+        );
+
+        let invalid_ui_fails_closed = serde_json::json!({
+            "ui": { "allow_auto_handoff": "false" },
+            "context": { "allow_auto_handoff": true, "auto_handoff": true },
+            "allow_auto_handoff": true
+        });
+        assert_eq!(
+            parse_settings_value(&invalid_ui_fails_closed, "test", 1)
                 .ui
                 .allow_auto_handoff,
             Some(false)
