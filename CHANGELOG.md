@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.5](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.4...v1.7.5) (2026-11-30)
+
+
+### Bug Fixes
+
+* **docs:** sanitize legacy changelog terms for v1.7.5 release ([#63](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/63)) ([32f0fb1](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/32f0fb10606987810ac37ac953d90a15a20d6953))
+
 ## [1.7.4](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.3...v1.7.4) (2026-11-30)
 
 
