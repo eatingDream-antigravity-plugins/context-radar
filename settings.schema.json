@@ -21,6 +21,22 @@
       "default": "auto",
       "description": "UI and tool output language ('auto' detects from CONTEXT_RADAR_LANG / LC_ALL / LC_MESSAGES / LANG / macOS AppleLanguages)."
     },
+    "allow_auto_handoff": {
+      "type": "boolean",
+      "description": "Optional legacy top-level alias for ui.allow_auto_handoff."
+    },
+    "ui": {
+      "type": "object",
+      "description": "Panel UI refresh intervals, auto-handoff toggle, and theme preferences.",
+      "additionalProperties": false,
+      "properties": {
+        "poll_interval_sec": { "type": "integer", "minimum": 0, "maximum": 300, "default": 0 },
+        "bg_poll_interval_sec": { "type": "integer", "minimum": -1, "maximum": 3600, "default": 0 },
+        "allow_auto_handoff": { "type": "boolean" },
+        "theme": { "type": "string", "enum": ["system", "auto", "light", "dark"], "default": "system" },
+        "last_host_theme": { "type": "string", "enum": ["dark", "light"], "default": "dark" }
+      }
+    },
     "context": {
       "type": "object",
       "description": "Context window thresholds, post-checkpoint estimation, and index cache settings.",
@@ -33,7 +49,9 @@
         "est_post_compact_base": { "type": "integer", "minimum": 0, "default": 20500 },
         "subagent_silent_timeout_sec": { "type": "number", "minimum": 10, "default": 3600 },
         "enable_disk_cache": { "type": "boolean", "default": true },
-        "disk_cache_path": { "type": "string" }
+        "disk_cache_path": { "type": "string" },
+        "allow_auto_handoff": { "type": "boolean", "description": "Optional alias for ui.allow_auto_handoff." },
+        "auto_handoff": { "type": "boolean", "description": "Optional legacy alias for ui.allow_auto_handoff." }
       }
     },
     "pricing": {

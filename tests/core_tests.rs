@@ -407,11 +407,11 @@ fn test_generic_tiers_and_hard_gates() {
             carbon_t.recommend_ctx,
             carbon_t.urgent_ctx
         ),
-        (260_000, 320_000, 400_000)
+        (250_000, 300_000, 390_000)
     );
     assert_eq!(
         (neon_xh.min_ctx, neon_xh.recommend_ctx, neon_xh.urgent_ctx),
-        (300_000, 360_000, 430_000)
+        (270_000, 330_000, 415_000)
     );
     assert_eq!(
         (neon_h.min_ctx, neon_h.recommend_ctx, neon_h.urgent_ctx),
@@ -449,7 +449,7 @@ fn test_generic_tiers_and_hard_gates() {
 
     assert_eq!(
         resolve_budget_tier("gemini-3-pro", "Gemini 3 Pro (XHigh)", &cfg).min_ctx,
-        300_000
+        270_000
     );
     assert_eq!(
         resolve_budget_tier("gemini-3-pro", "Gemini 3 Pro (High)", &cfg).min_ctx,
@@ -3508,8 +3508,8 @@ fn test_crit_line_matches_urgent_ctx_and_respects_explicit_override() {
 
     // Default runs: panel critical line aligns 1:1 with prof.urgent_ctx across all tiers (never pinned to 350k)
     for (model, disp, urgent_ctx) in [
-        ("gemini-4-carbon-high", "Gemini 4 Flagship (High)", 400_000),
-        ("gemini-4-neon-xhigh", "Gemini 4 Standard (XHigh)", 430_000),
+        ("gemini-4-carbon-high", "Gemini 4 Flagship (High)", 390_000),
+        ("gemini-4-neon-xhigh", "Gemini 4 Standard (XHigh)", 415_000),
         ("gemini-4-neon-high", "Gemini 4 Standard (High)", 440_000),
         (
             "gemini-4-hydrogen-medium",
@@ -3754,4 +3754,21 @@ fn test_security_scratch_note_confinement_and_rpc_input_bounds() {
     assert_eq!(bad_scratch["result"]["isError"], json!(true));
 
     daemon.close();
+}
+
+#[test]
+fn test_lowered_heavy_and_high_reasoning_tier_watermarks() {
+    let cfg = SettingsWatcher::new(Some("none".into())).current();
+    let heavy = resolve_budget_tier("gemini-4-carbon-high", "Flagship Heavy", &cfg);
+    assert_eq!(
+        (heavy.min_ctx, heavy.recommend_ctx, heavy.urgent_ctx),
+        (250_000, 300_000, 390_000)
+    );
+
+    let deep = resolve_budget_tier("gemini-4-standard-xhigh", "Standard (XHigh)", &cfg);
+    assert_eq!(deep.profile_id, "high_reasoning");
+    assert_eq!(
+        (deep.min_ctx, deep.recommend_ctx, deep.urgent_ctx),
+        (270_000, 330_000, 415_000)
+    );
 }

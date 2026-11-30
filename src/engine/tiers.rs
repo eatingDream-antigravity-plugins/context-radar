@@ -110,9 +110,9 @@ pub fn builtin_tiers_for_lang(lang: Lang) -> HashMap<String, BudgetTierSpec> {
             } else {
                 "Flagship · Heavy".into()
             },
-            min_ctx: 260_000,
-            recommend_ctx: 320_000,
-            urgent_ctx: 400_000,
+            min_ctx: 250_000,
+            recommend_ctx: 300_000,
+            urgent_ctx: 390_000,
             min_turns_since_ckpt: 15,
             min_remaining_turns: 7,
         },
@@ -123,9 +123,9 @@ pub fn builtin_tiers_for_lang(lang: Lang) -> HashMap<String, BudgetTierSpec> {
             } else {
                 "Deep reasoning".into()
             },
-            min_ctx: 300_000,
-            recommend_ctx: 360_000,
-            urgent_ctx: 430_000,
+            min_ctx: 270_000,
+            recommend_ctx: 330_000,
+            urgent_ctx: 415_000,
             min_turns_since_ckpt: 15,
             min_remaining_turns: 7,
         },
