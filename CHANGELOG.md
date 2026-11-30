@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.7](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.6...v1.7.7) (2026-11-30)
+
+
+### Bug Fixes
+
+* render flush inline handoff card and allow /compact with active subagents ([#67](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/67)) ([100fb47](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/100fb4726d6fabb9c0242ed9f5051dbc478ce900))
+
 ## [1.7.6](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.5...v1.7.6) (2026-11-30)
 
 
