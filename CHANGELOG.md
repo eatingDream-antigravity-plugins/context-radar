@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.1](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.0...v1.8.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **panel:** serialize host tool RPCs and package README.zh-CN.md ([#74](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/74)) ([b76c0d9](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/b76c0d94a6908e6c86054466d6d25fe861f09ced))
+
 ## [1.8.0](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.8...v1.8.0) (2026-11-30)
 
 
