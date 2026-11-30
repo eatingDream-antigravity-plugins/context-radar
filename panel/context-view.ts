@@ -236,7 +236,7 @@ export interface ContextViewHost {
   callTool: (
     tool: ContextLogicalTool,
     args: Record<string, unknown>,
-    opts?: { timeout?: number }
+    opts?: { timeout?: number; background?: boolean }
   ) => Promise<ContextToolResult<unknown>>;
   sendMessage?: (text: string, meta?: Record<string, unknown>) => Promise<UiMessageResponse>;
   copyText: (text: string, okMsg?: string) => Promise<boolean>;
@@ -1157,14 +1157,16 @@ export function mountContextView(root: HTMLElement, host: ContextViewHost): Cont
     if (isResErr(res) || seq <= (dsCommitSeq[ds].get(cid) ?? 0)) return false;
     dsCommitSeq[ds].set(cid, seq); trayMap[ds].set(cid, res![K_SC2]); return true;
   };
-  const fetchOverviewDatasets = async (cid: string): Promise<{ changed: boolean; failed: boolean }> => {
-    const tSeq = nextDsSeq("turns", cid), hSeq = nextDsSeq(K_HS, cid);
-    const [tSettled, hSettled] = await Promise.allSettled([
-      host.callTool("turns", { [K_CID]: cid, limit: 24 }),
-      host.callTool(K_HS, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
-    ]);
-    const tRes = tSettled.status === "fulfilled" ? tSettled.value : null, hRes = hSettled.status === "fulfilled" ? hSettled.value : null;
-    const tChanged = commitDs("turns", cid, tSeq, tRes), hChanged = commitDs(K_HS, cid, hSeq, hRes);
+  const fetchOverviewDatasets = async (cid: string, background = false): Promise<{ changed: boolean; failed: boolean }> => {
+    const callOpts = background ? { background: true } : undefined;
+    const tSeq = nextDsSeq("turns", cid);
+    let tRes: ContextToolResult | null = null, hRes: ContextToolResult | null = null;
+    try { tRes = await host.callTool("turns", { [K_CID]: cid, limit: 24 }, callOpts); } catch {}
+    const tChanged = commitDs("turns", cid, tSeq, tRes);
+    if (destroyed) return { changed: tChanged, failed: false };
+    const hSeq = nextDsSeq(K_HS, cid);
+    try { hRes = await host.callTool(K_HS, { [K_CID]: cid, mode: K_HS, top_k: 5 }, callOpts); } catch {}
+    const hChanged = commitDs(K_HS, cid, hSeq, hRes);
     return { changed: tChanged || hChanged, failed: (isResErr(tRes) && tSeq === dsReqSeq.turns.get(cid)) || (isResErr(hRes) && hSeq === dsReqSeq[K_HS].get(cid)) };
   };
   const preloadHero = (): void => {
@@ -1176,7 +1178,7 @@ export function mountContextView(root: HTMLElement, host: ContextViewHost): Cont
     if (preloadedOvRev.get(cid) === rev) return;
     if ((heroFailCounts.get(cid) ?? 0) >= 3) return;
     inFlightHero.add(cid);
-    void fetchOverviewDatasets(cid).then(({ changed, failed }) => {
+    void fetchOverviewDatasets(cid, true).then(({ changed, failed }) => {
       inFlightHero.delete(cid);
       if (destroyed) return;
       if (!failed) { preloadedOvRev.set(cid, rev); heroFailCounts.delete(cid); }

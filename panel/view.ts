@@ -1,7 +1,8 @@
 // Thin standalone MCP App wrapper for Context Radar (bridge, polling, SWR, header, inline handoff card).
 // Delegates the dashboard UI to mountContextView() in ./context-view.ts.
 
-import { App, type HostContext, type ThemePreference, type ToolCallOptions, type ToolCallResult } from "./kit/bridge.ts";
+import { App, type HostContext, type ThemePreference, type ToolCallResult } from "./kit/bridge.ts";
+import { createHostRpcGate, type HostRpcCallOptions } from "./rpc-gate.ts";
 import {
   buildRelayHelpers, canAutoRelayGrant, cl, createDomKit, dispatchGrantRelay, getHero, getLiveDot, hd, L,
   mountContextView, num, parseHostTheme, parseLoc, parseTheme, setCh, setCls, setTxt, tr,
@@ -81,17 +82,23 @@ let uHl!: HTMLElement, dashWrap!: HTMLElement, viewRoot!: HTMLElement, viewHandl
 const setViewAttr = (v: string): void => { if (DE.dataset) DE.dataset.view = v; DE.setAttribute?.("data-view", v); };
 if (viewMode === HC) setViewAttr("handoff");
 
-const callTool = <T = ToolCallResult>(name: string, args: Record<string, unknown>, opts?: ToolCallOptions): Promise<T> =>
-  bridge.callServerTool<T>({ name, arguments: args }, opts);
-const uiAct = (args: Record<string, unknown>) => callTool<ToolCallResult & { isError?: boolean; content?: Array<{ text?: string }> }>("context_radar_ui_action", args);
+const rpcGate = createHostRpcGate({
+  callServerTool: (params, opts) => bridge.callServerTool(params, opts),
+  now: () => performance.now(),
+  scheduler: { setTimeout: (fn, ms) => st(fn, ms), clearTimeout: (h) => ct(h as TimerHandle) },
+});
+const callTool = <T = ToolCallResult>(name: string, args: Record<string, unknown>, opts?: HostRpcCallOptions): Promise<T & { superseded?: boolean; elapsedMs?: number }> =>
+  rpcGate.callTool<T>(name, args, opts);
+const uiAct = (args: Record<string, unknown>, opts?: HostRpcCallOptions) => callTool<ToolCallResult & { isError?: boolean; content?: Array<{ text?: string }> }>("context_radar_ui_action", args, opts);
 const sendTxt = (text: string, meta?: Record<string, unknown>): Promise<UiMessageResponse> =>
   bridge.request<UiMessageResponse>("ui/message", { role: "user", content: [{ type: "text", text }], ...(meta ? { _meta: meta } : {}) }, { timeoutMs: 3e4 });
 
-const mapTool = (logical: ContextLogicalTool, args: Record<string, unknown>, opts?: { timeout?: number }): Promise<ContextToolResult<unknown>> => {
-  if (logical === "turns") return callTool<ContextToolResult<unknown>>("context_radar_turns", args, opts);
-  if (logical === "hotspots") return callTool<ContextToolResult<unknown>>("context_radar_hotspots", args, opts);
-  if (logical === "prepare_handoff") return callTool<ContextToolResult<unknown>>("radar_prepare_handoff", args, opts);
-  return uiAct({ action: logical, ...args }) as Promise<ContextToolResult<unknown>>;
+const mapTool = (logical: ContextLogicalTool, args: Record<string, unknown>, opts?: { timeout?: number; background?: boolean }): Promise<ContextToolResult<unknown>> => {
+  const rpcOpts: HostRpcCallOptions = { timeout: opts?.timeout, lane: opts?.background ? "preload" : "priority" };
+  if (logical === "turns") return callTool<ContextToolResult<unknown>>("context_radar_turns", args, rpcOpts);
+  if (logical === "hotspots") return callTool<ContextToolResult<unknown>>("context_radar_hotspots", args, rpcOpts);
+  if (logical === "prepare_handoff") return callTool<ContextToolResult<unknown>>("radar_prepare_handoff", args, rpcOpts);
+  return uiAct({ action: logical, ...args }, rpcOpts) as Promise<ContextToolResult<unknown>>;
 };
 
 const copyText = async (text: string, okMsg?: string): Promise<boolean> => {
@@ -241,7 +248,6 @@ const scheduleNextPoll = (): number => {
 
 async function refreshSnapshot(force = false, showSynced = false): Promise<void> {
   if (viewMode !== DB || !canCallTools) return;
-  if (inFlightPoll) { if (force) queuedForce = true; return; }
   cancelPoll(); inFlightPoll = true; const seq = ++pollSeq; inFlightSeq = seq; ct(spinTimer); spinTimer = null;
   if (force || !snapshot) { refreshing = true; spinTimer = st(() => { if (refreshing && inFlightSeq === seq && pollSeq === seq) { showSpinner = true; render(); } }, 150); }
   const t0 = performance.now();
@@ -249,9 +255,9 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
     const snapArgs = viewHandle?.getSnapshotArgs() ?? { limit: 25, show_history: false, include_archived: false };
     const args: Record<string, unknown> = { action: K_SN0, ...snapArgs };
     if (force) args.fresh = true; else if (lastDigest) args.if_digest = lastDigest;
-    const res = await callTool("context_radar_overview", args, { timeout: 15e3 });
-    if (seq !== pollSeq) return;
-    const sc = res?.structuredContent as ContextSnapshotData | undefined, srvMs = M.max(0, M.round(num(sc?.[K_SM]))), netRtt = M.max(0, M.round(performance.now() - t0 - srvMs));
+    const res = await callTool("context_radar_overview", args, { timeout: 15e3, lane: "poll", isStale: () => D.hidden || viewMode !== DB || seq !== pollSeq });
+    if (res?.superseded || seq !== pollSeq) return;
+    const sc = res?.structuredContent as ContextSnapshotData | undefined, srvMs = M.max(0, M.round(num(sc?.[K_SM]))), elapsed = typeof res?.elapsedMs === "number" ? res.elapsedMs : performance.now() - t0, netRtt = M.max(0, M.round(elapsed - srvMs));
     serverMs = srvMs; ewmaRttMs = ewmaRttMs === null ? netRtt : M.round(ewmaRttMs * .65 + netRtt * .35);
     pollErrors = 0; lastSyncTs = now(); ct(spinTimer); spinTimer = null; showSpinner = false;
     const finish = (): void => { refreshing = false; showSynced ? flashMicro(L(39, lang)) : render(); };
@@ -279,7 +285,7 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
 onD("click", async (ev) => {
   const el = (ev.target as Element | null)?.closest?.<HTMLElement>("[data-a]"); if (!el) return;
   const { a = "", i: id = "" } = el.dataset;
-  if (a === "ref") { ev.stopPropagation(); if (await ensureConnected()) void refreshSnapshot(true, true); }
+  if (a === "ref") { ev.stopPropagation(); if (await ensureConnected()) { lastForceTs = now(); void refreshSnapshot(true, true); } }
   else if (a === "aut") { ev.stopPropagation(); (autoRefresh = !autoRefresh) ? scheduleNextPoll() : cancelPoll(); render(); }
   else if (a === "cfg" && !viewRoot?.contains(el)) { ev.stopPropagation(); viewHandle?.toggleSettings(); }
   else if (viewMode === HC) {
@@ -333,12 +339,12 @@ const syncHostContext = (ctx: HostContext | null | undefined): void => { if (syn
 const persistHostTheme = (ht: "light" | "dark"): void => {
   if (!canCallTools || ht === lastHostTheme) return;
   const prev = lastHostTheme; lastHostTheme = ht; const g = ++hostThemeSeq; hostThemeLocked = g;
-  void uiAct({ action: K_SP, [K_LHT]: ht }).then((r) => { if (r?.[K_ERR] && hostThemeSeq === g) lastHostTheme = prev; })
+  void uiAct({ action: K_SP, [K_LHT]: ht }, { lane: "preload" }).then((r) => { if (r?.[K_ERR] && hostThemeSeq === g) lastHostTheme = prev; })
     .catch(() => { if (hostThemeSeq === g) lastHostTheme = prev; }).finally(() => { if (hostThemeLocked === g) hostThemeLocked = 0; });
 };
 bridge.onhostthemechanged = persistHostTheme;
 bridge.onhostcontextchanged = (ctx, fullCtx) => { syncHostContext(fullCtx || ctx); if ((ctx?.containerDimensions || ctx?.displayMode) && canForceDb()) forceNow(); };
-bridge.onteardown = () => { cancelPoll(); cancelAutoCmp(); ct(microTimer); ct(copiedTimer); obsRo?.disconnect(); obsIo?.disconnect(); viewHandle?.destroy(); return {}; };
+bridge.onteardown = () => { cancelPoll(); cancelAutoCmp(); ct(microTimer); ct(copiedTimer); obsRo?.disconnect(); obsIo?.disconnect(); rpcGate.dispose(); viewHandle?.destroy(); return {}; };
 
 const ensureConnected = async (): Promise<boolean> => {
   if (bridge.isConnected?.()) return canCallTools;
