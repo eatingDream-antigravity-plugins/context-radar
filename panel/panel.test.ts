@@ -386,10 +386,10 @@ test("auto_compact gating enforces inline ownership, side-pane canDirectCid, sub
     ...ov,
   });
 
-  // 1. Inline card allows auto_compact even when running_main_count > 1
+  // 1. Inline card allows auto_compact even when running_main_count > 1 or running_subagent_count > 0
   sandbox.snapshot.summary.running_main_count = 3;
   assert.equal(sandbox.canAutoRelay(mkGrant(), true), "auto_compact");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ running_subagent_count: 1 }), true), "");
+  assert.equal(sandbox.canAutoRelay(mkGrant({ running_subagent_count: 2 }), true), "auto_compact");
   assert.equal(sandbox.canAutoRelay(mkGrant({ auto_fire: false }), true), "");
   assert.equal(sandbox.canAutoRelay(mkGrant({ allow_auto_handoff: false }), true), "");
   assert.equal(sandbox.canAutoRelay(mkGrant({ claimed: true }), true), "");
@@ -414,8 +414,8 @@ test("auto_compact gating enforces inline ownership, side-pane canDirectCid, sub
   assert.equal(sandbox.canAutoRelay(mkGrant(), false), "");
   sandbox.allowAutoHandoff = true;
 
-  // 3. Inline maybeAutoRelay waits 1500ms, claims with inline ws, sends ui/message without target:new
-  const gInline = mkGrant({ grant_id: "g-inline", workspace: "/ws/inline-card" });
+  // 3. Inline maybeAutoRelay waits 1500ms, claims with inline ws even when running_subagent_count > 0, sends ui/message without target:new
+  const gInline = mkGrant({ grant_id: "g-inline", workspace: "/ws/inline-card", running_subagent_count: 2 });
   sandbox.handoffCard = gInline;
   sandbox.handoffStatus = "pending";
   sandbox.maybeAutoRelay(gInline, true);
@@ -1893,4 +1893,48 @@ test("concurrency state machine (#59): stale poll clears spinner/refreshing, tab
   await pHotStaleFail;
   assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 18);
   assert.deepEqual(flashed, [], "stale failed request must not flash error toast after newer request superseded it");
+});
+
+test("flush inline handoff card (data-view=handoff) omits .sh outer mat and keeps /compact enabled with informational active subagent badge", () => {
+  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
+  assert.ok(cssSrc.includes('html[data-view="handoff"],html[data-view="handoff"] body{background:transparent!important;min-height:0!important}'));
+  assert.ok(cssSrc.includes('html[data-view="handoff"] .boot-frame{display:none!important}'));
+  assert.ok(cssSrc.includes(".cr-ho{margin:0;padding:0;width:100%}"));
+  assert.ok(cssSrc.includes('@media(max-width:520px){html:not([data-view="handoff"]) .bt,.sw{min-height:34px}}'));
+
+  const { sandbox, root } = createRenderSandbox("zh-CN");
+  sandbox.render();
+  const docEl = vm.runInNewContext("DE", sandbox) as MockEl;
+  assert.equal(docEl.dataset.view, "dashboard");
+  assert.equal(docEl.getAttribute("data-view"), "dashboard");
+
+  vm.runInNewContext(
+    `viewMode = "handoff_card"; canCallTools = true; canMessage = true; handoffStatus = "manual"; handoffCard = {
+      mode: "handoff_card", kind: "compact", blocked: false, grant_id: "g-sub-ok",
+      conversation_id: "00000000-0000-0000-0000-000000000042",
+      compact_command: "/compact preserve active swarm",
+      handoff_prompt: "Continue wave",
+      running_subagent_count: 2,
+      allow_auto_handoff: false,
+      auto_fire: false
+    }; render();`,
+    sandbox
+  );
+
+  assert.equal(docEl.dataset.view, "handoff");
+  assert.equal(docEl.getAttribute("data-view"), "handoff");
+  assert.equal(root.children.length, 1);
+  assert.equal(root.children[0].className, "cr-ho", "handoff card must mount inside zero-padding .cr-ho without .sh mat");
+  assert.equal(root.findAll((e) => e.className.split(/\s+/).includes("sh")).length, 0, "handoff view must contain zero .sh padding wrappers");
+  const cardEl = root.children[0].children[0];
+  assert.equal(cardEl.className, "cd");
+  assert.ok(cardEl.textContent.includes("2 个子代理运行中"), "must display informational active subagent count badge in zh-CN");
+  const c0Btn = cardEl.findAll((e) => e.dataset.a === "c0")[0];
+  const r0Btn = cardEl.findAll((e) => e.dataset.a === "r0")[0];
+  assert.ok(c0Btn && !c0Btn.disabled, "Send /compact button must stay enabled when subagents are running");
+  assert.ok(r0Btn && !r0Btn.disabled, "New chat button must stay enabled when subagents are running");
+
+  sandbox.setLang("en");
+  sandbox.render();
+  assert.ok(root.children[0].children[0].textContent.includes("2 subagents running"), "must display informational active subagent count badge in EN");
 });

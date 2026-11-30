@@ -224,19 +224,6 @@ pub fn evaluate_handoff_gate(
             "Cache was rebuilt within the last 3 turns; keep going before compacting.".into()
         });
     }
-    if s.running_subagent_count > 0 {
-        reasons.push(if zh {
-            format!(
-                "还有 {} 个子代理在运行，请等所有子代理结束后再操作。",
-                s.running_subagent_count
-            )
-        } else {
-            format!(
-                "{} subagent(s) still running. Wait until all subagents finish.",
-                s.running_subagent_count
-            )
-        });
-    }
     let req_rem = econ.break_even_turns.max(prof.min_remaining_turns);
     if rem_turns < req_rem && !urgent {
         let disp_ovh =
@@ -539,7 +526,7 @@ pub fn prepare_handoff_plan(
             } else {
                 "噪声大的探索交给子代理去做，回传简短结论后再继续。".into()
             },
-            official_handoff_new: "所有子代理结束后，调用 radar_commit_handoff 生成 /compact 指令或换新会话。".into(),
+            official_handoff_new: "在阶段收尾处调用 radar_commit_handoff 生成原地 /compact 指令（运行中的子代理不受影响，压缩后自动衔接）或换新会话。".into(),
         }
     } else {
         HandoffRecipes {
@@ -551,7 +538,7 @@ pub fn prepare_handoff_plan(
             } else {
                 "Hand noisy exploration to a subagent so noisy output stays off the main chat.".into()
             },
-            official_handoff_new: "Once all subagents finish, call radar_commit_handoff to create a /compact command or open a new chat.".into(),
+            official_handoff_new: "At a clean milestone, call radar_commit_handoff to run in-place /compact (active subagents continue unaffected across post-compact recall) or open a new chat.".into(),
         }
     };
 

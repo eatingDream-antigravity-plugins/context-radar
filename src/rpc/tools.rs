@@ -290,7 +290,7 @@ pub fn tools_spec() -> Value {
         {
             "name": "radar_prepare_handoff",
             "title": "Evaluate Compaction & Handoff Budget",
-            "description": "Evaluate model x reasoning-effort budget tiers, checkpoint cooldown, recent cold-rebuild protection, zero running subagents, and economic / token-physics break-even turns before compacting or starting a new conversation.",
+            "description": "Evaluate model x reasoning-effort budget tiers, checkpoint cooldown, recent cold-rebuild protection, active subagent count (informational, non-blocking), and economic / token-physics break-even turns before compacting or starting a new conversation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -317,7 +317,7 @@ pub fn tools_spec() -> Value {
         {
             "name": "radar_commit_handoff",
             "title": "Commit /compact Command & Scoped target:new Handoff Grant",
-            "description": "Verify server-side hard gates (model tier floor, cooldown, cold-rebuild amortization, break-even turns, and zero running subagents) and issue a workspace- and conversation-scoped single-use handoff grant with a ready-to-copy /compact command and official target:new prompt.",
+            "description": "Verify server-side hard gates (model tier floor, cooldown, cold-rebuild amortization, and break-even turns) and issue a workspace- and conversation-scoped single-use handoff grant with a ready-to-copy /compact command and official target:new prompt.",
             "inputSchema": {
                 "type": "object",
                 "required": ["preserve_points"],

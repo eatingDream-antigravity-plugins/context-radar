@@ -1342,9 +1342,9 @@ impl McpDaemon {
                 && allow_auto
                 && grant.auto_fire
             {
-                "检测到 ACP 自动压缩代理已开启且无运行中的子代理：请直接结束本轮回复，代理会自动原地执行下方 `/compact` 指令并继续。"
+                "检测到 ACP 自动压缩代理已开启：请直接结束本轮回复，代理会自动原地执行下方 `/compact` 指令并继续（运行中的子代理不受影响）。"
             } else if allow_auto && grant.auto_fire {
-                "自动接续已开启且无运行中的子代理：面板处于可见状态时会自动继续；在命令行环境中可使用 `context-radar-mcp acp-proxy` / `acp-run`，或直接复制下方 `/compact` 指令。"
+                "自动接续已开启：面板处于可见状态时会自动继续（运行中的子代理不受影响）；在命令行环境中可使用 `context-radar-mcp acp-proxy` / `acp-run`，或直接复制下方 `/compact` 指令。"
             } else {
                 "自动接续未开启：保留当前会话窗口，可在面板中点击执行/复制 `/compact`，或手动开新会话。"
             };
@@ -1358,9 +1358,9 @@ impl McpDaemon {
                 && allow_auto
                 && grant.auto_fire
             {
-                "ACP auto-compact proxy is active with no running subagents: end this turn cleanly now so the proxy can run `/compact` in-place and resume."
+                "ACP auto-compact proxy is active: end this turn cleanly now so the proxy can run `/compact` in-place and resume (active subagents continue unaffected)."
             } else if allow_auto && grant.auto_fire {
-                "Auto handoff is on with no running subagents: an open visible panel will dispatch it automatically; in headless CLI use `context-radar-mcp acp-proxy` / `acp-run`, or copy the `/compact` command below."
+                "Auto handoff is on: an open visible panel will dispatch it automatically (active subagents continue unaffected); in headless CLI use `context-radar-mcp acp-proxy` / `acp-run`, or copy the `/compact` command below."
             } else {
                 "Auto handoff is off for this request: the current window stays open; run or copy `/compact`, or click 'New chat' in the panel when ready."
             };
@@ -2042,6 +2042,7 @@ impl McpDaemon {
                 }),
                 eff_theme,
             )
+            .replacen("<html ", "<html data-view=\"handoff\" ", 1)
         };
 
         Ok(json!({
