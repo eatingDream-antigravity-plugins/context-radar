@@ -98,7 +98,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 
-* align display branding and panel wordmark to ContextRadar ([#29](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/issues/29)) ([50baeb6](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/commit/50baeb6679f70a6499fd2eeda35315836d7abeba))
+* align display branding and panel wordmark to Context Radar ([#29](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/issues/29)) ([50baeb6](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/commit/50baeb6679f70a6499fd2eeda35315836d7abeba))
 
 ## [1.5.0](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/compare/v1.4.0...v1.5.0) (2026-11-26)
 
@@ -172,7 +172,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
-* add Gemini 4 180s prefill TTL, mid-loop sub-reasons, and Carbon concurrency warning ([#9](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/issues/9)) ([864307f](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/commit/864307fa0e4a0fea5981709767c642eef902cf72))
+* add Gemini 4 180s prefill TTL, mid-loop sub-reasons, and Flagship concurrency warning ([#9](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/issues/9)) ([864307f](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/commit/864307fa0e4a0fea5981709767c642eef902cf72))
 * complete Antigravity model pricing, scoped grants, bilingual UI, and safety docs ([#8](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/issues/8)) ([95ce974](https://github.com/eatingDream-antigravity-plugins/context-radar-mcp/commit/95ce974d3f369223bad5a99b7b2eb8351526700a))
 
 
