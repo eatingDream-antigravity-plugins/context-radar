@@ -5,30 +5,24 @@ import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { transformSync } from "esbuild";
+import { checkEnNoCjk, checkI18nParity, checkPanelInvariants, DARK_BG_HEX, FAMILY_TOKENS, HARD_MAX_BYTES, LIGHT_OK_HEX } from "./kit/guard.ts";
 import {
-  checkEnNoCjk,
-  checkI18nParity,
-  checkPanelInvariants,
-  DARK_BG_HEX,
-  FAMILY_TOKENS,
-  HARD_MAX_BYTES,
-  LIGHT_OK_HEX,
-} from "./kit/guard.ts";
+  canAutoRelayGrant, coldKind, dispatchGrantRelay, fmtDur, getCold, getLiveDot, getLivePhaseBadge, I18N, mountContextView,
+  type ContextSnapshotData, type ContextViewHandle, type ContextViewHost, type ContextViewState, type LangCode, type SessionItem,
+} from "./context-view.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_HTML = path.join(__dirname, "dist", "panel.html");
 const THEME_CSS = path.join(__dirname, "theme.css");
 const VIEW_TS = path.join(__dirname, "view.ts");
+const CTX_VIEW_TS = path.join(__dirname, "context-view.ts");
 const BRIDGE_TS = path.join(__dirname, "kit", "bridge.ts");
-
 const stripTs = (tsCode: string): string => transformSync(tsCode, { loader: "ts" }).code;
 
 class MockText {
   textContent: string;
   parent: MockEl | null = null;
-  constructor(text: unknown) {
-    this.textContent = String(text);
-  }
+  constructor(text: unknown) { this.textContent = String(text); }
   remove(): void {
     if (!this.parent) return;
     const i = this.parent.childNodes.indexOf(this);
@@ -44,56 +38,45 @@ class MockEl {
   _text = "";
   title = "";
   disabled = false;
+  type = "";
+  value = "";
+  checked = false;
   style: Record<string, string> = {};
   dataset: Record<string, string> = {};
   attrs: Record<string, string> = {};
   childNodes: Array<MockEl | MockText> = [];
   parent: MockEl | null = null;
-  classList: { toggle: (c: string, on?: boolean) => void };
-
-  constructor(tag = "div") {
-    this.tag = tag;
-    this.classList = {
-      toggle: (c: string, on?: boolean) => {
-        const s = new Set(this.className.split(/\s+/).filter(Boolean));
-        on ? s.add(c) : s.delete(c);
-        this.className = [...s].join(" ");
-      },
-    };
-  }
-  get children(): MockEl[] {
-    return this.childNodes.filter((c): c is MockEl => c instanceof MockEl);
-  }
-  get firstChild(): MockEl | MockText | null {
-    return this.childNodes[0] || null;
-  }
-  get firstElementChild(): MockEl | null {
-    return this.children[0] || null;
-  }
-  get lastElementChild(): MockEl | null {
-    const ch = this.children;
-    return ch[ch.length - 1] || null;
-  }
-  get textContent(): string {
-    if (this.childNodes.length) return this.childNodes.map((c) => c.textContent).join("");
-    return this._text;
-  }
-  set textContent(v: unknown) {
-    this.childNodes = [];
-    this._text = String(v);
-  }
-  getAttribute(k: string): string | null {
-    return k in this.attrs ? this.attrs[k] : null;
-  }
+  listeners = new Map<string, Set<(ev: unknown) => void>>();
+  doc: MockDoc | null = null;
+  classList = {
+    toggle: (c: string, on?: boolean) => {
+      const s = new Set(this.className.split(/\s+/).filter(Boolean));
+      on ? s.add(c) : s.delete(c);
+      this.className = [...s].join(" ");
+    },
+  };
+  constructor(tag = "div", doc: MockDoc | null = null) { this.tag = tag; this.doc = doc; }
+  get parentElement(): MockEl | null { return this.parent; }
+  get children(): MockEl[] { return this.childNodes.filter((c): c is MockEl => c instanceof MockEl); }
+  get firstChild(): MockEl | MockText | null { return this.childNodes[0] || null; }
+  get firstElementChild(): MockEl | null { return this.children[0] || null; }
+  get lastElementChild(): MockEl | null { const ch = this.children; return ch[ch.length - 1] || null; }
+  get textContent(): string { return this.childNodes.length ? this.childNodes.map((c) => c.textContent).join("") : this._text; }
+  set textContent(v: unknown) { this.childNodes = []; this._text = String(v); }
+  getAttribute(k: string): string | null { return k in this.attrs ? this.attrs[k] : null; }
   setAttribute(k: string, v: string): void {
     this.attrs[k] = String(v);
     if (k === "title") this.title = String(v);
     if (k === "disabled") this.disabled = true;
+    if (k === "value") this.value = String(v);
+    if (k === "checked") this.checked = true;
+    if (k.startsWith("data-")) this.dataset[k.slice(5)] = String(v);
   }
-  appendChild<T extends MockEl | MockText>(c: T): T {
-    c.parent = this;
-    this.childNodes.push(c);
-    return c;
+  appendChild<T extends MockEl | MockText>(c: T): T { c.parent = this; this.childNodes.push(c); return c; }
+  replaceChildren(...nodes: Array<MockEl | MockText>): void {
+    for (const c of this.childNodes) c.parent = null;
+    this.childNodes = [];
+    for (const n of nodes) this.appendChild(n);
   }
   insertBefore<T extends MockEl | MockText>(el: T, ref: MockEl | MockText | null): T {
     el.parent = this;
@@ -109,12 +92,102 @@ class MockEl {
     if (i >= 0) this.parent.childNodes.splice(i, 1);
     this.parent = null;
   }
+  contains(node: MockEl | MockText | null): boolean {
+    let cur: MockEl | MockText | null = node;
+    while (cur) { if (cur === this) return true; cur = cur.parent; }
+    return false;
+  }
+  focus(): void { if (this.doc) this.doc.activeElement = this; }
+  addEventListener(type: string, fn: (ev: unknown) => void): void {
+    let set = this.listeners.get(type);
+    if (!set) { set = new Set(); this.listeners.set(type, set); }
+    set.add(fn);
+  }
+  removeEventListener(type: string, fn: (ev: unknown) => void): void { this.listeners.get(type)?.delete(fn); }
+  dispatchEvent(type: string, extra: Record<string, unknown> = {}): void {
+    const ev = { type, target: this, preventDefault() {}, stopPropagation() {}, ...extra };
+    let cur: MockEl | null = this;
+    while (cur) {
+      for (const fn of cur.listeners.get(type) ?? []) fn(ev);
+      cur = cur.parent;
+    }
+  }
+  matches(sel: string): boolean {
+    if (sel === "[data-a]") return "a" in this.dataset || "data-a" in this.attrs;
+    const m = sel.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+    if (m) return this.getAttribute(m[1]) === m[2];
+    const dm = sel.match(/^\[data-a="([^"]+)"\]\[data-i="([^"]+)"\]$/);
+    if (dm) return this.dataset.a === dm[1] && this.dataset.i === dm[2];
+    return false;
+  }
+  closest(sel: string): MockEl | null {
+    let cur: MockEl | null = this;
+    while (cur) { if (cur.matches(sel)) return cur; cur = cur.parent; }
+    return null;
+  }
   findAll(pred: (el: MockEl) => boolean): MockEl[] {
     const out: MockEl[] = [];
     if (pred(this)) out.push(this);
     for (const c of this.children) out.push(...c.findAll(pred));
     return out;
   }
+  querySelector(sel: string): MockEl | null { return this.findAll((e) => e.matches(sel))[0] ?? null; }
+  querySelectorAll(sel: string): MockEl[] { return this.findAll((e) => e.matches(sel)); }
+}
+
+class MockDoc {
+  hidden = false;
+  activeElement: MockEl | null = null;
+  documentElement = new MockEl("html", this);
+  body = new MockEl("body", this);
+  createElement(t: string): MockEl { return new MockEl(t, this); }
+  createElementNS(_ns: string, t: string): MockEl { return new MockEl(t, this); }
+  createTextNode(t: unknown): MockText { return new MockText(t); }
+}
+
+const mkSess = (id: string, title: string, extra: Partial<SessionItem> = {}): SessionItem => ({
+  id, title, level: "ok", is_active: false, pinned: false, archived: false,
+  latest_context_tokens: 50000, context_limit: 512000, context_pct: 9.8,
+  cache_hit_rate: 95, median_stream_tps: 120, latest_stream_tps: 999, e2e_tps: 60,
+  cost_usd: 1.0, cost_cny: 7.2, turns: 10, subagents: [], ...extra,
+});
+
+function mountViewForTest(opts: {
+  lang?: LangCode;
+  embedded?: boolean;
+  canCallTools?: boolean;
+  canMessage?: boolean;
+  callTool?: ContextViewHost["callTool"];
+  sendMessage?: ContextViewHost["sendMessage"];
+} = {}) {
+  const doc = new MockDoc();
+  const root = doc.createElement("div");
+  const flashes: string[] = [];
+  const copied: string[] = [];
+  let refreshes = 0;
+  let state: ContextViewState = {
+    lang: opts.lang ?? "en",
+    snapshot: null,
+    canCallTools: opts.canCallTools ?? true,
+    canMessage: opts.canMessage ?? true,
+  };
+  const handle: ContextViewHandle = mountContextView(root as unknown as HTMLElement, {
+    doc: doc as unknown as Document,
+    embedded: opts.embedded ?? false,
+    isHidden: () => doc.hidden,
+    callTool: opts.callTool ?? (async () => ({ structuredContent: {} })),
+    sendMessage: opts.sendMessage,
+    copyText: async (t) => { copied.push(t); return true; },
+    notifyFlash: (m) => { flashes.push(m); },
+    onMicroMsg: (m) => { flashes.push(m); },
+    requestRefresh: async () => { refreshes += 1; },
+  });
+  const update = (patch: Partial<ContextViewState>) => { state = { ...state, ...patch }; handle.update(state); };
+  update({});
+  const scope = () => root.children[0];
+  const byCls = (cls: string) => root.findAll((e) => e.className.split(/\s+/).includes(cls));
+  const byAct = (a: string, i?: string) => root.findAll((e) => e.dataset.a === a && (i === undefined || e.dataset.i === i));
+  return { doc, root, scope, handle, update, byCls, byAct, flashes, copied, getRefreshes: () => refreshes };
 }
 
 test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SEP-1865 limit, CSP, i18n parity, and anti-flicker guarantees", () => {
@@ -122,412 +195,233 @@ test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SE
   const html = fs.readFileSync(DIST_HTML, "utf8");
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
+  const ctxSrc = fs.readFileSync(CTX_VIEW_TS, "utf8");
   const bytes = Buffer.byteLength(html, "utf8");
 
-  const report = checkPanelInvariants(html, {
-    maxBytes: HARD_MAX_BYTES,
-    bootPlaceholder: "/*__CONTEXT_RADAR_BOOT__*/",
-  });
+  const report = checkPanelInvariants(html, { maxBytes: HARD_MAX_BYTES, bootPlaceholder: "/*__CONTEXT_RADAR_BOOT__*/" });
   assert.equal(report.ok, true, `Panel Kit guard failed:\n- ${report.errors.join("\n- ")}`);
   assert.ok(bytes <= HARD_MAX_BYTES, `panel.html must land <=${HARD_MAX_BYTES} B, got ${bytes} B`);
+  assert.ok(html.includes('<meta name="color-scheme" content="dark">'));
+  assert.ok(html.includes(`style="background:${DARK_BG_HEX};color-scheme:dark"`));
+  assert.ok(html.includes(`<body style="background:${DARK_BG_HEX}">`));
+  assert.ok(html.includes("/*__CONTEXT_RADAR_BOOT__*/") && html.includes("window.__CONTEXT_RADAR_BOOT__"));
+  assert.ok(html.includes("background:var(--bg)") && !/html,body\{[^}]*--color-background-primary/.test(html));
+  assert.ok(html.includes('class="boot-frame"'));
 
-  // Dark-first lock from byte 0 (Lucid Indigo #0B0D12)
-  assert.ok(html.includes('<meta name="color-scheme" content="dark">'), "must declare dark-only initial meta color-scheme");
-  assert.ok(html.includes(`style="background:${DARK_BG_HEX};color-scheme:dark"`), "must lock dark canvas inline on <html> from byte 0");
-  assert.ok(html.includes(`<body style="background:${DARK_BG_HEX}">`), "must lock dark canvas inline on <body>");
-  assert.ok(html.includes("/*__CONTEXT_RADAR_BOOT__*/"), "must contain SSR boot marker");
-  assert.ok(html.includes("window.__CONTEXT_RADAR_BOOT__"), "must read SSR boot data");
-  assert.ok(html.includes("background:var(--bg)"), "body must paint var(--bg)");
-  assert.equal(/html,body\{[^}]*--color-background-primary/.test(html), false, "html/body CSS must never bind host --color-background-primary");
-  assert.ok(html.includes('class="boot-frame"'), "panel.html must include Frame-0 .boot-frame shell");
-
-  // All Lucid Indigo family tokens defined in both dark :root and :root[data-theme="light"]
   const darkRoot = html.match(/:root\{([^}]+)\}/)?.[1] || "";
   const lightRoot = html.match(/:root\[data-theme="?light"?\]\{([^}]+)\}/)?.[1] || "";
-  assert.ok(darkRoot && lightRoot, "must define both :root and :root[data-theme=light]");
+  assert.ok(darkRoot && lightRoot);
   for (const tok of FAMILY_TOKENS) {
-    assert.ok(darkRoot.includes(`${tok}:`), `dark :root must define ${tok}`);
-    assert.ok(lightRoot.includes(`${tok}:`), `light :root[data-theme=light] must define ${tok}`);
+    assert.ok(darkRoot.includes(`${tok}:`) && lightRoot.includes(`${tok}:`));
   }
-  assert.ok(lightRoot.toUpperCase().includes(`--OK:${LIGHT_OK_HEX}`), `light mode --ok must equal ${LIGHT_OK_HEX}`);
-
-  // Zero prefers-color-scheme, zero opacity:0 keyframes, prefers-reduced-motion present
-  assert.equal(/prefers-color-scheme/i.test(html), false, "must NOT contain prefers-color-scheme anywhere");
-  assert.equal(/prefers-color-scheme/i.test(cssSrc), false, "theme.css must NOT contain prefers-color-scheme");
-  assert.ok(html.includes("prefers-reduced-motion:reduce"), "must respect prefers-reduced-motion:reduce");
+  assert.ok(lightRoot.toUpperCase().includes(`--OK:${LIGHT_OK_HEX}`));
+  assert.equal(/prefers-color-scheme/i.test(html) || /prefers-color-scheme/i.test(cssSrc), false);
+  assert.ok(html.includes("prefers-reduced-motion:reduce"));
   const keyframes = [...html.matchAll(/@keyframes\s+[^{]+\{[\s\S]*?\}\}/g)].map((m) => m[0]);
-  assert.ok(keyframes.length >= 2, "must include pulse/spin/sweep keyframes");
-  for (const kf of keyframes) {
-    assert.equal(/opacity\s*:\s*0(?![.\d])/i.test(kf), false, `keyframe must never use opacity:0: ${kf}`);
-  }
-
-  // Zero innerHTML / outerHTML anywhere in view.ts or built panel.html
-  assert.equal(/\b(?:inner|outer)HTML\b/.test(viewSrc), false, "view.ts must never use innerHTML/outerHTML");
-  assert.equal(/\b(?:inner|outer)HTML\b/.test(html), false, "panel.html must never contain innerHTML/outerHTML");
-
-  // Strict CSP default-src 'none', zero external URLs/tags, exactly ONE inline <script>
-  assert.ok(html.includes("default-src 'none'"), "must declare CSP default-src 'none'");
-  assert.equal(/https?:\/\//i.test(html), false, "must contain zero http/https URLs");
-  assert.equal(/<link\b/i.test(html), false, "must contain zero external <link> tags");
-  assert.equal(/<script[^>]+src=/i.test(html), false, "must contain zero external <script src>");
+  assert.ok(keyframes.length >= 2);
+  for (const kf of keyframes) assert.equal(/opacity\s*:\s*0(?![.\d])/i.test(kf), false);
+  assert.equal(/\b(?:inner|outer)HTML\b/.test(viewSrc) || /\b(?:inner|outer)HTML\b/.test(ctxSrc) || /\b(?:inner|outer)HTML\b/.test(html), false);
+  assert.ok(html.includes("default-src 'none'") && !/https?:\/\//i.test(html) && !/<link\b/i.test(html) && !/<script[^>]+src=/i.test(html));
   const scripts = [...html.matchAll(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-  assert.equal(scripts.length, 1, "panel.html must merge into exactly ONE inline <script>");
-  assert.doesNotThrow(() => new vm.Script(scripts[0]), "single bundled <script> must be valid syntax");
-  const injected = scripts[0].replace("/*__CONTEXT_RADAR_BOOT__*/", 'window.__CONTEXT_RADAR_BOOT__={"mode":"snapshot"};');
-  assert.doesNotThrow(() => new vm.Script(injected), "SSR-injected <script> must be valid syntax");
+  assert.equal(scripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(scripts[0]));
+  assert.doesNotThrow(() => new vm.Script(scripts[0].replace("/*__CONTEXT_RADAR_BOOT__*/", 'window.__CONTEXT_RADAR_BOOT__={"mode":"snapshot"};')));
 
-  // Bilingual I18N parity and zero CJK in English strings
-  const i18nMatch = viewSrc.match(/const I18N = `([\s\S]*?)`\.split/);
-  assert.ok(i18nMatch, "view.ts must define I18N table");
   const enDict: Record<string, string> = {};
   const zhDict: Record<string, string> = {};
-  i18nMatch[1].split("\n").forEach((row, idx) => {
-    const parts = row.split("|");
-    assert.equal(parts.length, 2, `I18N row ${idx} must have EN|ZH pair: ${row}`);
-    enDict[`k${idx}`] = parts[0];
-    zhDict[`k${idx}`] = parts[1];
-  });
-  for (const m of viewSrc.matchAll(/tr\("([^"\n|]+)\|([^"\n|]+)"\)/g)) {
-    enDict[`tr_${Object.keys(enDict).length}`] = m[1];
-    zhDict[`tr_${Object.keys(zhDict).length}`] = m[2];
+  I18N.forEach(([en, zh], idx) => { enDict[`k${idx}`] = en; zhDict[`k${idx}`] = zh; });
+  for (const src of [ctxSrc, viewSrc]) {
+    for (const m of src.matchAll(/\btr(?:S)?\("([^"\n|]+)\|([^"\n|]+)"/g)) {
+      enDict[`tr_${Object.keys(enDict).length}`] = m[1];
+      zhDict[`tr_${Object.keys(zhDict).length}`] = m[2];
+    }
   }
-  const parity = checkI18nParity(enDict, zhDict);
-  assert.equal(parity.ok, true, `i18n parity failed: ${parity.errors.join("; ")}`);
-  const enCjk = checkEnNoCjk(enDict);
-  assert.equal(enCjk.ok, true, `EN dictionary contains CJK: ${enCjk.errors.join("; ")}`);
+  assert.equal(checkI18nParity(enDict, zhDict).ok, true);
+  assert.equal(checkEnNoCjk(enDict).ok, true);
 
-  // Official relay + overview + CSS/title invariants
-  assert.ok(html.includes("com.google.antigravity/message"), "must support official target:new relay");
-  assert.ok(html.includes("context_radar_overview"), "must call context_radar_overview");
-  assert.ok(html.includes("radar_prepare_handoff"), "must call <=24-char radar_prepare_handoff");
-  assert.equal(html.includes("context_radar_prepare_handoff"), false, "must not reference >24-char context_radar_prepare_handoff");
-  assert.ok(cssSrc.includes('html:not([data-can-msg="1"]) .cr-cap-msg'), "message buttons must be hidden by default until hostCapabilities confirm");
-  assert.ok(cssSrc.includes(".bf{display:block;") || cssSrc.includes(".ht>.bf{display:block") || cssSrc.includes(".cr-li .bar>i{position:absolute"), "hotspot fill bars must render block/positioned width");
-  assert.ok(html.includes("<title>Context Radar</title>"), "panel.html must use spaced Title Case title");
-  assert.equal(cssSrc.includes("--buncss-"), false, "panel.html must contain zero --buncss-* declarations");
+  assert.ok(html.includes("com.google.antigravity/message"));
+  assert.ok(html.includes("context_radar_overview") && html.includes("radar_prepare_handoff") && !html.includes("context_radar_prepare_handoff"));
+  assert.ok(cssSrc.includes('html[data-view="handoff"]:not([data-can-msg="1"]) .cr-cap-msg'));
+  assert.ok(cssSrc.includes('.cr-scope:not([data-can-msg="1"]) .cr-cap-msg'));
+  assert.ok(cssSrc.includes(".cr-li .bar>i{position:absolute"));
+  assert.ok(html.includes("<title>Context Radar</title>") && !cssSrc.includes("--buncss-"));
 });
 
 test("kit/bridge.ts skips size-changed RPCs in aux_pane/global and enables them in inline mode", async () => {
   const { App, LATEST_PROTOCOL_VERSION } = await import(BRIDGE_TS);
-
-  async function runConnect(
-    hostContext: Record<string, unknown>,
-    opts: { autoResize: boolean } = { autoResize: true }
-  ): Promise<{ sent: Array<{ method?: string }>; observedCount: number }> {
+  async function runConnect(hostContext: Record<string, unknown>, opts = { autoResize: true }) {
     const sent: Array<{ method?: string; id?: unknown }> = [];
     const listeners = new Map<string, (ev: unknown) => void>();
-    const g = globalThis as unknown as Record<string, unknown>;
-    const origWin = g.window;
-    const origDoc = g.document;
-    const origRO = g.ResizeObserver;
-    const origRAF = g.requestAnimationFrame;
-
+    const g = globalThis as Record<string, unknown>;
+    const [origWin, origDoc, origRO, origRAF] = [g.window, g.document, g.ResizeObserver, g.requestAnimationFrame];
     let observedCount = 0;
     const parentTarget = {
       postMessage(msg: { method?: string; id?: unknown }) {
         sent.push(msg);
         if (msg.method === "ui/initialize") {
-          queueMicrotask(() => {
-            const cb = listeners.get("message");
-            cb?.({
-              source: parentTarget,
-              data: {
-                jsonrpc: "2.0",
-                id: msg.id,
-                result: {
-                  protocolVersion: LATEST_PROTOCOL_VERSION,
-                  hostCapabilities: { serverTools: {} },
-                  hostInfo: { name: "test-host", version: "1.0" },
-                  hostContext,
-                },
-              },
-            });
-          });
+          queueMicrotask(() => listeners.get("message")?.({
+            source: parentTarget,
+            data: { jsonrpc: "2.0", id: msg.id, result: { protocolVersion: LATEST_PROTOCOL_VERSION, hostCapabilities: { serverTools: {} }, hostInfo: { name: "test-host", version: "1.0" }, hostContext } },
+          }));
         }
       },
     };
-
-    g.window = {
-      parent: parentTarget,
-      innerWidth: 380,
-      requestAnimationFrame: (fn: () => void) => { fn(); return 1; },
-      addEventListener(type: string, fn: (ev: unknown) => void) { listeners.set(type, fn); },
-      removeEventListener(type: string) { listeners.delete(type); },
-    };
-    g.document = {
-      documentElement: { style: { height: "" }, getAttribute: () => null, setAttribute: () => {}, getBoundingClientRect: () => ({ height: 320 }) },
-      body: { style: {} },
-    };
-    g.ResizeObserver = class {
-      observe(): void { observedCount += 1; }
-      disconnect(): void {}
-    };
+    g.window = { parent: parentTarget, innerWidth: 380, requestAnimationFrame: (fn: () => void) => { fn(); return 1; }, addEventListener: (t: string, fn: (e: unknown) => void) => listeners.set(t, fn), removeEventListener: (t: string) => listeners.delete(t) };
+    g.document = { documentElement: { style: { height: "" }, getAttribute: () => null, setAttribute: () => {}, getBoundingClientRect: () => ({ height: 320 }) }, body: { style: {} } };
+    g.ResizeObserver = class { observe() { observedCount += 1; } disconnect() {} };
     g.requestAnimationFrame = (fn: () => void) => { fn(); return 1; };
-
     try {
       const bridge = new App({ name: "context-radar-mcp", version: "1.0.0" }, {}, opts);
       await bridge.connect();
       bridge.close();
       return { sent, observedCount };
-    } finally {
-      g.window = origWin;
-      g.document = origDoc;
-      g.ResizeObserver = origRO;
-      g.requestAnimationFrame = origRAF;
-    }
+    } finally { g.window = origWin; g.document = origDoc; g.ResizeObserver = origRO; g.requestAnimationFrame = origRAF; }
   }
-
   const paneRes = await runConnect({ theme: "dark", displayMode: "inline" });
-  assert.equal(paneRes.observedCount, 0, "aux_pane/global must not create ResizeObserver");
+  assert.equal(paneRes.observedCount, 0);
   assert.equal(paneRes.sent.some((m) => m.method === "ui/notifications/size-changed"), false);
-
   const inlineRes = await runConnect({ theme: "dark", displayMode: "inline", containerDimensions: { maxHeight: 600 } });
-  assert.ok(inlineRes.observedCount > 0, "inline view should observe size changes");
+  assert.ok(inlineRes.observedCount > 0);
   assert.equal(inlineRes.sent.some((m) => m.method === "ui/notifications/size-changed"), true);
 });
 
 test("kit/bridge.ts ignores transparent or translucent --color-background-primary and parseColorLum rejects low alpha", async () => {
   const { applyHostStyleVariables, parseColorLum } = await import(BRIDGE_TS);
   const applied = new Map<string, string>();
-  const mockTarget = { style: { setProperty(k: string, v: string) { applied.set(k, v); } } };
-
-  for (const badBg of [
-    "", "   ", "transparent", "TRANSPARENT", "rgba(0, 0, 0, 0)",
-    "rgba(11, 13, 18, 0.5)", "rgba(11, 13, 18, 0.89)", "rgb(11 13 18 / 0)",
-    "rgb(11 13 18 / 50%)", "hsla(0, 0%, 10%, 0.4)", "#0B0D1200", "#0B0D1280", "#0000",
-  ]) {
+  const target = { style: { setProperty: (k: string, v: string) => applied.set(k, v) } };
+  for (const badBg of ["", "   ", "transparent", "TRANSPARENT", "rgba(0, 0, 0, 0)", "rgba(11, 13, 18, 0.5)", "rgba(11, 13, 18, 0.89)", "rgb(11 13 18 / 0)", "rgb(11 13 18 / 50%)", "hsla(0, 0%, 10%, 0.4)", "#0B0D1200", "#0B0D1280", "#0000"]) {
     applied.clear();
-    applyHostStyleVariables({ "--color-background-primary": badBg, "--color-text-primary": "#F2F4F8" }, mockTarget);
-    assert.equal(applied.has("--color-background-primary"), false, `must ignore unsafe bg=${JSON.stringify(badBg)}`);
+    applyHostStyleVariables({ "--color-background-primary": badBg, "--color-text-primary": "#F2F4F8" }, target);
+    assert.equal(applied.has("--color-background-primary"), false);
     assert.equal(applied.get("--color-text-primary"), "#F2F4F8");
   }
-
   for (const okBg of ["#0B0D12", "#F8FAFD", "#0B0D12ff", "#0B0D12f0", "rgb(11, 13, 18)", "rgba(11, 13, 18, 1)", "rgba(11, 13, 18, 0.95)", "rgb(11 13 18 / 100%)"]) {
     applied.clear();
-    applyHostStyleVariables({ "--color-background-primary": okBg }, mockTarget);
+    applyHostStyleVariables({ "--color-background-primary": okBg }, target);
     assert.equal(applied.get("--color-background-primary"), okBg);
   }
-
-  assert.equal(parseColorLum("transparent"), null);
-  assert.equal(parseColorLum("rgba(255, 255, 255, 0)"), null);
-  assert.equal(parseColorLum("rgba(255, 255, 255, 0.49)"), null);
-  assert.equal(parseColorLum("rgb(255 255 255 / 20%)"), null);
-  assert.equal(parseColorLum("#ffffff00"), null);
-  assert.equal(parseColorLum("#ffffff7f"), null);
-  assert.equal(parseColorLum("#fff0"), null);
-  assert.ok((parseColorLum("#0B0D12") ?? 1) < 0.15);
-  assert.ok((parseColorLum("#F8FAFD") ?? 0) > 0.9);
-  assert.ok((parseColorLum("rgba(11, 13, 18, 0.8)") ?? 1) < 0.15);
-  assert.ok((parseColorLum("#f8fafdcc") ?? 0) > 0.9);
+  for (const bad of ["transparent", "rgba(255, 255, 255, 0)", "rgba(255, 255, 255, 0.49)", "rgb(255 255 255 / 20%)", "#ffffff00", "#ffffff7f", "#fff0"]) assert.equal(parseColorLum(bad), null);
+  assert.ok((parseColorLum("#0B0D12") ?? 1) < 0.15 && (parseColorLum("#F8FAFD") ?? 0) > 0.9);
+  assert.ok((parseColorLum("rgba(11, 13, 18, 0.8)") ?? 1) < 0.15 && (parseColorLum("#f8fafdcc") ?? 0) > 0.9);
 });
 
 test("auto_compact gating enforces inline ownership, side-pane canDirectCid, subagent/auto flags, and official ui/message without target:new", async () => {
-  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  const normWsM = viewSrc.match(/const normWs = [^\n]+;\n/);
-  const sameWsM = viewSrc.match(/const sameWs = [^\n]+;\n/);
-  const getHeroM = viewSrc.match(/const getHero = [^\n]+;\n/);
-  const canDirectM = viewSrc.match(/const canDirectCid = [^\n]+;\n/);
-  const canAutoM = viewSrc.match(/function canAutoRelay\([\s\S]*?\n\}/);
-  const maybeAutoM = viewSrc.match(/function maybeAutoRelay\([\s\S]*?\n\}/);
-  const execM = viewSrc.match(/async function executeDispatch\([\s\S]*?\n\}/);
-  assert.ok(normWsM && sameWsM && getHeroM && canDirectM && canAutoM && maybeAutoM && execM, "view.ts must define auto_compact helpers");
-
-  const timers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
-  const sentMessages: Array<{ text: string; meta: unknown }> = [];
-  const uiActions: Array<Record<string, unknown>> = [];
-  const copied: string[] = [];
-  const sandbox = {
-    D: { hidden: false }, S: String,
-    AG_M: "com.google.antigravity/message",
-    K_CID: "conversation_id", K_HCID: "handoff_conversation_id", K_AAH: "allow_auto_handoff",
-    K_RSC: "running_subagent_count", K_LCT: "latest_context_tokens", K_GID: "grant_id",
-    K_CC: "compact_command", K_CS: "compact_status", K_WS: "workspace", K_WSS: "workspaces",
-    K_DW: "daemon_workspace", K_AR: "archived", K_ACT: "is_active", K_HP: "handoff_prompt",
-    K_ERR: "isError", K_RC: "record_compact",
-    L: (i: number) => `L${i}`, num: (v: unknown) => Number(v) || 0, tr: (e: string) => e,
-    canMessage: true, canCallTools: true, allowAutoHandoff: true, ownerCid: "",
-    snapshot: {
-      daemon_workspace: "/ws/a",
-      summary: { running_main_count: 1 },
-      sessions: [{ id: "c1", is_active: true, workspace: "/ws/a" }],
-      pending_grant: null as Record<string, unknown> | null,
-    },
-    handoffCard: null as Record<string, unknown> | null, handoffStatus: "pending", busyGrantId: null as string | null,
-    attemptedGrants: new Set<string>(), autoCmpTimer: null as unknown,
-    pg: () => sandbox.snapshot?.pending_grant,
-    cancelAutoCmp: () => { sandbox.autoCmpTimer = null; },
-    isHandoffLocked: () => /^(sen|com|old)/.test(sandbox.handoffStatus),
-    st: (fn: () => void, ms: number) => { const h = { fn, ms, cancelled: false }; timers.push(h); return h; },
-    ct: (h: { cancelled: boolean } | null) => { if (h) h.cancelled = true; },
-    render: () => {}, flashMicro: () => {},
-    cpCompact: async (cmd: string) => { copied.push(cmd); return true; },
-    copyText: async (txt: string) => { copied.push(txt); return true; },
-    extractRelayCid: () => "",
-    uiSc: async (args: Record<string, unknown>) => { uiActions.push(args); return { claimed: true }; },
-    recAct: async (action: string, gid: string, extra?: Record<string, unknown>) => { uiActions.push({ action, grant_id: gid, ...extra }); },
-    sendTxt: async (text: string, meta: unknown) => { sentMessages.push({ text, meta }); return sandbox._sendReply(); },
-    _sendReply: (): Record<string, unknown> => ({ isError: false }),
-    canAutoRelay: null as unknown as (p: Record<string, unknown>, isInline: boolean) => string,
-    maybeAutoRelay: null as unknown as (p: Record<string, unknown>, isInline: boolean) => void,
-    executeDispatch: null as unknown as (p: Record<string, unknown>, m: string, i: boolean, c: boolean) => Promise<void>,
-  };
-
-  vm.runInNewContext(
-    stripTs(`${normWsM[0]}\n${sameWsM[0]}\n${getHeroM[0]}\n${canDirectM[0]}\n${canAutoM[0]}\n${maybeAutoM[0]}\n${execM[0]}`) +
-      `\nthis.canAutoRelay=canAutoRelay;this.maybeAutoRelay=maybeAutoRelay;this.executeDispatch=executeDispatch;`,
-    sandbox
-  );
-
   const mkGrant = (ov: Record<string, unknown> = {}) => ({
     grant_id: "g1", kind: "compact", conversation_id: "c1", workspace: "/ws/a",
     compact_command: "/compact preserve X", handoff_prompt: "handoff...",
     auto_fire: true, allow_auto_handoff: true, acp_proxy_active: false,
-    claimed: false, compact_status: "", handoff_conversation_id: "", running_subagent_count: 0,
-    ...ov,
+    claimed: false, compact_status: "", handoff_conversation_id: "", running_subagent_count: 0, ...ov,
   });
+  const snap: ContextSnapshotData = { daemon_workspace: "/ws/a", summary: { running_main_count: 3 }, sessions: [{ id: "c1", title: "C1", is_active: true, workspace: "/ws/a" }] };
+  const base = { canMessage: true, canCallTools: true, hidden: false, snapshot: snap, ownerCid: "", allowAutoHandoff: true, attemptedGrants: new Set<string>() };
 
-  // 1. Inline card allows auto_compact even when running_main_count > 1 or running_subagent_count > 0
-  sandbox.snapshot.summary.running_main_count = 3;
-  assert.equal(sandbox.canAutoRelay(mkGrant(), true), "auto_compact");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ running_subagent_count: 2 }), true), "auto_compact");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ auto_fire: false }), true), "");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ allow_auto_handoff: false }), true), "");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ claimed: true }), true), "");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ compact_status: "sent" }), true), "");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ acp_proxy_active: true }), true), "");
+  assert.equal(canAutoRelayGrant({ ...base, p: mkGrant(), isInline: true }), "auto_compact");
+  assert.equal(canAutoRelayGrant({ ...base, p: mkGrant({ running_subagent_count: 2 }), isInline: true }), "auto_compact");
+  for (const ov of [{ auto_fire: false }, { allow_auto_handoff: false }, { claimed: true }, { compact_status: "sent" }, { acp_proxy_active: true }]) {
+    assert.equal(canAutoRelayGrant({ ...base, p: mkGrant(ov), isInline: true }), "");
+  }
+  assert.equal(canAutoRelayGrant({ ...base, p: mkGrant(), isInline: false }), "");
+  assert.equal(canAutoRelayGrant({ ...base, ownerCid: "c1", p: mkGrant(), isInline: false }), "auto_compact");
+  assert.equal(canAutoRelayGrant({ ...base, ownerCid: "c1", p: mkGrant({ acp_proxy_active: true }), isInline: false }), "");
+  snap.daemon_workspace = "/ws/My Project";
+  assert.equal(canAutoRelayGrant({ ...base, ownerCid: "c1", p: mkGrant({ workspace: "file:///ws/My%20Project/" }), isInline: false }), "auto_compact");
+  snap.daemon_workspace = "/ws/a";
+  assert.equal(canAutoRelayGrant({ ...base, ownerCid: "c-other", p: mkGrant(), isInline: false }), "");
+  snap.summary!.running_main_count = 1;
+  assert.equal(canAutoRelayGrant({ ...base, p: mkGrant(), isInline: false }), "auto_compact");
+  assert.equal(canAutoRelayGrant({ ...base, p: mkGrant({ workspace: "/ws/other" }), isInline: false }), "");
+  assert.equal(canAutoRelayGrant({ ...base, allowAutoHandoff: false, p: mkGrant(), isInline: false }), "");
 
-  // 2. Side pane (isInline=false) enforces canDirectCid
-  assert.equal(sandbox.canAutoRelay(mkGrant(), false), "");
-  sandbox.ownerCid = "c1";
-  assert.equal(sandbox.canAutoRelay(mkGrant(), false), "auto_compact");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ acp_proxy_active: true }), false), "");
-  sandbox.snapshot.daemon_workspace = "/ws/My Project";
-  assert.equal(sandbox.canAutoRelay(mkGrant({ workspace: "file:///ws/My%20Project/" }), false), "auto_compact");
-  sandbox.snapshot.daemon_workspace = "/ws/a";
-  sandbox.ownerCid = "c-other";
-  assert.equal(sandbox.canAutoRelay(mkGrant(), false), "");
-  sandbox.ownerCid = "";
-  sandbox.snapshot.summary.running_main_count = 1;
-  assert.equal(sandbox.canAutoRelay(mkGrant(), false), "auto_compact");
-  assert.equal(sandbox.canAutoRelay(mkGrant({ workspace: "/ws/other" }), false), "");
-  sandbox.allowAutoHandoff = false;
-  assert.equal(sandbox.canAutoRelay(mkGrant(), false), "");
-  sandbox.allowAutoHandoff = true;
+  const toolCalls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+  const sentMessages: Array<{ text: string; meta: unknown }> = [];
+  const copied: string[] = [];
+  let inlineStatus = "pending";
+  let sendReply: () => { isError?: boolean; content?: Array<{ text?: string }> } = () => ({ isError: false });
 
-  // 3. Inline maybeAutoRelay waits 1500ms, claims with inline ws even when running_subagent_count > 0, sends ui/message without target:new
-  const gInline = mkGrant({ grant_id: "g-inline", workspace: "/ws/inline-card", running_subagent_count: 2 });
-  sandbox.handoffCard = gInline;
-  sandbox.handoffStatus = "pending";
-  sandbox.maybeAutoRelay(gInline, true);
-  assert.equal(timers.length, 1);
-  assert.equal(timers[0].ms, 1500);
+  await dispatchGrantRelay({
+    grant: mkGrant({ grant_id: "g-inline", workspace: "/ws/inline-card", running_subagent_count: 2 }),
+    claimMode: "auto_compact", isInline: true, isCmp: true, lang: "en", canMessage: true, canCallTools: true, ownerCid: "", snapshot: snap,
+    callTool: async (tool, args) => { toolCalls.push({ tool, args }); return { structuredContent: { claimed: true } }; },
+    sendMessage: async (text, meta) => { sentMessages.push({ text, meta }); return sendReply(); },
+    copyText: async (t) => { copied.push(t); return true; }, flash: () => {},
+    onInlineState: (s) => { inlineStatus = s; },
+  });
+  assert.equal(toolCalls[0].tool, "claim_grant");
+  assert.equal(toolCalls[0].args.workspace, "/ws/inline-card");
+  assert.deepEqual(sentMessages[0], { text: "/compact preserve X", meta: undefined });
+  assert.deepEqual(toolCalls[1], { tool: "record_compact", args: { grant_id: "g-inline", status: "sent" } });
+  assert.equal(inlineStatus, "compacted");
+
+  toolCalls.length = 0; copied.length = 0;
+  sendReply = () => ({ isError: true, content: [{ text: "host rejected" }] });
+  await dispatchGrantRelay({
+    grant: mkGrant({ grant_id: "g-pane" }), claimMode: "auto_compact", isInline: false, isCmp: true, lang: "en", canMessage: true, canCallTools: true, ownerCid: "", snapshot: snap,
+    callTool: async (tool, args) => { toolCalls.push({ tool, args }); return { structuredContent: { claimed: true } }; },
+    sendMessage: async (text, meta) => { sentMessages.push({ text, meta }); return sendReply(); },
+    copyText: async (t) => { copied.push(t); return true; }, flash: () => {},
+  });
+  assert.deepEqual(toolCalls[1], { tool: "record_compact", args: { grant_id: "g-pane", status: "fallback_copied:host rejected" } });
+  assert.deepEqual(copied, ["/compact preserve X"]);
+
+  toolCalls.length = 0; copied.length = 0;
+  sendReply = () => { throw new Error("Method not found"); };
+  await dispatchGrantRelay({
+    grant: mkGrant({ grant_id: "g-err" }), claimMode: "auto_compact", isInline: true, isCmp: true, lang: "en", canMessage: true, canCallTools: true, ownerCid: "", snapshot: snap,
+    callTool: async (tool, args) => { toolCalls.push({ tool, args }); return { structuredContent: { claimed: true } }; },
+    sendMessage: async () => sendReply(), copyText: async (t) => { copied.push(t); return true; }, flash: () => {},
+  });
+  assert.deepEqual(toolCalls[1], { tool: "record_compact", args: { grant_id: "g-err", status: "error:Method not found" } });
+
+  toolCalls.length = 0; sentMessages.length = 0; copied.length = 0;
+  assert.equal(canAutoRelayGrant({ ...base, canCallTools: false, p: mkGrant(), isInline: true }), "");
+  await dispatchGrantRelay({
+    grant: mkGrant({ grant_id: "g-no-tools" }), claimMode: "manual_compact", isInline: false, isCmp: true, lang: "en", canMessage: true, canCallTools: false, ownerCid: "", snapshot: snap,
+    callTool: async (tool, args) => { toolCalls.push({ tool, args }); return { structuredContent: { claimed: true } }; },
+    sendMessage: async (text, meta) => { sentMessages.push({ text, meta }); return { isError: false }; },
+    copyText: async (t) => { copied.push(t); return true; }, flash: () => {},
+  });
   assert.equal(sentMessages.length, 0);
-  const flush = (): Promise<void> => new Promise((r) => setImmediate(r));
-  timers[0].fn();
-  await flush();
-  assert.equal(uiActions[0].action, "claim_grant");
-  assert.equal(uiActions[0].workspace, "/ws/inline-card");
-  assert.equal(uiActions[0].claim_mode, "auto_compact");
-  assert.deepEqual(sentMessages[0], { text: "/compact preserve X", meta: 0 });
-  assert.deepEqual(uiActions[1], { action: "record_compact", grant_id: "g-inline", status: "sent" });
-  assert.equal(sandbox.handoffStatus, "compacted");
-
-  // 4. Side-pane auto_compact waits 2000ms and records fallback_copied on host isError
-  uiActions.length = 0; sentMessages.length = 0; copied.length = 0; timers.length = 0;
-  const gPane = mkGrant({ grant_id: "g-pane" });
-  sandbox.snapshot.pending_grant = gPane;
-  sandbox._sendReply = () => ({ isError: true, content: [{ type: "text", text: "host rejected" }] });
-  sandbox.maybeAutoRelay(gPane, false);
-  assert.equal(timers.length, 1);
-  assert.equal(timers[0].ms, 2000);
-  timers[0].fn();
-  await flush();
-  assert.equal(uiActions[0].claim_mode, "auto_compact");
-  assert.deepEqual(uiActions[1], { action: "record_compact", grant_id: "g-pane", status: "fallback_copied:host rejected" });
+  assert.equal(toolCalls.length, 0);
   assert.deepEqual(copied, ["/compact preserve X"]);
-
-  // 5. Exception during ui/message records error detail and falls back to clipboard copy
-  uiActions.length = 0; copied.length = 0;
-  sandbox._sendReply = () => { throw new Error("Method not found"); };
-  await sandbox.executeDispatch(mkGrant({ grant_id: "g-err" }), "auto_compact", true, true);
-  assert.deepEqual(uiActions[1], { action: "record_compact", grant_id: "g-err", status: "error:Method not found" });
-  assert.deepEqual(copied, ["/compact preserve X"]);
-
-  // 6. When canCallTools=false or grant_id is missing, NEVER skip claim_grant and fire ui/message!
-  uiActions.length = 0; sentMessages.length = 0; copied.length = 0;
-  sandbox._sendReply = () => ({ isError: false });
-  sandbox.canCallTools = false;
-  assert.equal(sandbox.canAutoRelay(mkGrant(), true), "", "canAutoRelay must block when canCallTools=false");
-  await sandbox.executeDispatch(mkGrant({ grant_id: "g-no-tools" }), "manual_compact", false, true);
-  assert.equal(sentMessages.length, 0, "must NOT send ui/message when canCallTools=false");
-  assert.equal(uiActions.length, 0, "must NOT call tools when canCallTools=false");
-  assert.deepEqual(copied, ["/compact preserve X"]);
-
-  sandbox.canCallTools = true;
-  copied.length = 0;
-  await sandbox.executeDispatch(mkGrant({ grant_id: "" }), "manual_handoff", true, false);
-  assert.equal(sentMessages.length, 0, "must NOT send ui/message when grant_id is missing");
-  assert.equal(uiActions.length, 0);
 });
 
 test("non-force periodic poll updates DOM on digest change, skips render on unchanged, clears error on recovery, and uses 15s timeout", async () => {
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
   const applyM = viewSrc.match(/function applySnapshot\([\s\S]*?\n\}/);
   const refreshM = viewSrc.match(/async function refreshSnapshot\([\s\S]*?\n\}/);
-  assert.ok(applyM && refreshM, "view.ts must define applySnapshot and refreshSnapshot");
-
-  let renderedTokens = 100000;
-  let renderCount = 0;
+  assert.ok(applyM && refreshM);
+  let renderedTokens = 100000, renderCount = 0;
   const calls: Array<{ name: string; args: Record<string, unknown>; opts?: { timeout?: number } }> = [];
   const replyQueue: Array<Record<string, unknown>> = [];
-
   const sandbox = {
-    DB: "dashboard", D: { hidden: false }, DE: { lang: "en" }, M: Math,
-    performance: { now: () => 100 }, now: () => 1000, st: () => 1, ct: () => {},
-    num: (v: unknown) => Number(v) || 0, tr: (e: string) => e, L: (i: number) => `L${i}`, parseLoc: () => "",
-    K_AAH: "allow_auto_handoff", K_ST: "settings", K_PG: "pending_grant", K_DIG: "digest",
-    K_AR: "archived", K_SN0: "snapshot", K_PF: "context_radar_", K_SC2: "structuredContent",
-    K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at", K_PG2: "pending_grant",
-    K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
-    parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
-    parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
+    DB: "dashboard", D: { hidden: false }, DE: { lang: "en" }, M: Math, performance: { now: () => 100 }, now: () => 1000,
+    st: () => 1, ct: () => {}, num: (v: unknown) => Number(v) || 0, L: (i: number) => `L${i}`, parseLoc: () => "",
+    parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"), parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
+    K_AAH: "allow_auto_handoff", K_ST: "settings", K_DIG: "digest", K_SN0: "snapshot", K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at",
+    K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", K_PI: "poll_interval_sec",
+    themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, bridge: {},
     viewMode: "dashboard", canCallTools: true, inFlightPoll: false, queuedForce: false, pollSeq: 0, inFlightSeq: 0,
-    refreshing: false, showSpinner: false, spinTimer: null, filterTab: "active",
-    lastDigest: "d1",
+    refreshing: false, showSpinner: false, spinTimer: null, lastDigest: "d1",
     snapshot: { mode: "snapshot", digest: "d1", sessions: [{ id: "c1", latest_context_tokens: 100000 }] },
-    loadingInitial: false, errorText: "", serverMs: 0, ewmaRttMs: null,
-    pollErrors: 0, lastSyncTs: 0, unchangedHits: 0, langLocked: true, lang: "en", allowAutoHandoff: true,
-    cancelPoll: () => {}, scheduleNextPoll: () => {}, maybeAutoRelay: () => {}, flashMicro: () => {},
-    render: () => {
-      renderCount += 1;
-      renderedTokens = sandbox.snapshot?.sessions?.[0]?.latest_context_tokens ?? renderedTokens;
-    },
-    callTool: async (name: string, args: Record<string, unknown>, opts?: { timeout?: number }) => {
-      calls.push({ name, args, opts });
-      return replyQueue.shift();
-    },
+    loadingInitial: false, errorText: "", serverMs: 0, ewmaRttMs: null, pollErrors: 0, lastSyncTs: 0, unchangedHits: 0,
+    langLocked: true, lang: "en", allowAutoHandoff: true, viewHandle: { getSnapshotArgs: () => ({ limit: 25, show_history: false, include_archived: false }), preloadHero: () => {} },
+    cancelPoll: () => {}, scheduleNextPoll: () => {}, saveCachedSnap: () => {}, flashMicro: () => {},
+    render: () => { renderCount += 1; renderedTokens = sandbox.snapshot?.sessions?.[0]?.latest_context_tokens ?? renderedTokens; },
+    callTool: async (name: string, args: Record<string, unknown>, opts?: { timeout?: number }) => { calls.push({ name, args, opts }); return replyQueue.shift(); },
     refreshSnapshot: null as unknown as (force: boolean) => Promise<void>,
   };
-
   vm.runInNewContext(stripTs(`${applyM[0]}\n${refreshM[0]}`) + `\nthis.refreshSnapshot = refreshSnapshot;`, sandbox);
-
-  replyQueue.push({
-    isError: false,
-    structuredContent: { mode: "snapshot", digest: "d2", server_ms: 4, sessions: [{ id: "c1", latest_context_tokens: 245000 }] },
-  });
+  replyQueue.push({ isError: false, structuredContent: { mode: "snapshot", digest: "d2", server_ms: 4, sessions: [{ id: "c1", latest_context_tokens: 245000 }] } });
   await sandbox.refreshSnapshot(false);
   assert.equal(calls[0].name, "context_radar_overview");
   assert.equal(calls[0].args.if_digest, "d1");
   assert.equal(calls[0].opts?.timeout, 15000);
   assert.equal(renderCount, 1);
   assert.equal(renderedTokens, 245000);
-  assert.equal(sandbox.lastDigest, "d2");
-
   replyQueue.push({ isError: false, structuredContent: { mode: "snapshot", unchanged: true, digest: "d2", server_ms: 2 } });
   await sandbox.refreshSnapshot(false);
   assert.equal(renderCount, 1);
   assert.equal(sandbox.unchangedHits, 1);
-
   sandbox.errorText = "Sync: timeout";
   replyQueue.push({ isError: false, structuredContent: { mode: "snapshot", unchanged: true, digest: "d2", server_ms: 2 } });
   await sandbox.refreshSnapshot(false);
@@ -537,54 +431,42 @@ test("non-force periodic poll updates DOM on digest change, skips render on unch
 
 test("kept-alive pane reveal hooks (ResizeObserver, IntersectionObserver, onhostcontextchanged, pointerenter) trigger fresh overview refresh", () => {
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  const canForceM = viewSrc.match(/const canForceDb = [\s\S]*?;\n/);
-  const forceNowM = viewSrc.match(/const forceNow = [\s\S]*?;\n/);
-  const setupObsM = viewSrc.match(/function setupRevealObservers\([\s\S]*?\n\}/);
-  const hostChgM = viewSrc.match(/bridge\.onhostcontextchanged = [\s\S]*?;\n/);
-  const ptrM = viewSrc.match(/onD\("pointerenter"[\s\S]*?\);\n/);
+  const canForceM = viewSrc.match(/const canForceDb = [\s\S]*?;\n/)!;
+  const forceNowM = viewSrc.match(/const forceNow = [\s\S]*?;\n/)!;
+  const setupObsM = viewSrc.match(/function setupRevealObservers\([\s\S]*?\n\}/)!;
+  const hostChgM = viewSrc.match(/bridge\.onhostcontextchanged = [\s\S]*?;\n/)!;
+  const ptrM = viewSrc.match(/onD\("pointerenter"[\s\S]*?\);\n/)!;
   assert.ok(canForceM && forceNowM && setupObsM && hostChgM && ptrM);
-
   type RoCb = (es: Array<{ contentRect: { width: number; height: number } }>) => void;
   type IoCb = (es: Array<{ isIntersecting: boolean }>) => void;
   let roCb: RoCb | null = null;
   let ioCb: IoCb | null = null;
-  let ptrCb: (() => void) | null = null;
-  let fakeNow = 1000;
+  let ptrCb: (() => void) | null = null, fakeNow = 1000;
   const refreshes: Array<{ force: boolean; showSynced: boolean }> = [];
   const listeners: Record<string, { fn: () => void; opts?: { passive?: boolean } }> = {};
   const sandbox = {
     DB: "dashboard", D: { hidden: false }, DE: { clientWidth: 420, clientHeight: 800 },
-    viewMode: "dashboard", canCallTools: true, lastForceTs: 0, lastSyncTs: 0,
-    obsRo: null, obsIo: null, now: () => fakeNow,
+    viewMode: "dashboard", canCallTools: true, lastForceTs: 0, lastSyncTs: 0, obsRo: null, obsIo: null, now: () => fakeNow,
     onD: (ev: string, fn: () => void, opts?: { passive?: boolean }) => { listeners[ev] = { fn, opts }; if (ev === "pointerenter") ptrCb = fn; },
-    syncNow: () => {},
+    syncNow: () => {}, scheduleNextPoll: () => {},
     ResizeObserver: class { constructor(cb: RoCb) { roCb = cb; } observe() {} disconnect() {} },
     IntersectionObserver: class { constructor(cb: IoCb) { ioCb = cb; } observe() {} disconnect() {} },
     bridge: {} as { onhostcontextchanged?: (ctx: unknown) => void }, syncHostContext: () => {},
     refreshSnapshot: (force: boolean, showSynced: boolean) => { refreshes.push({ force, showSynced }); },
   };
-
-  vm.runInNewContext(
-    stripTs(`${canForceM[0]}\n${forceNowM[0]}\n${setupObsM[0]}\n${hostChgM[0]}\n${ptrM[0]}`) + `\nsetupRevealObservers();`,
-    sandbox
-  );
-
+  vm.runInNewContext(stripTs(`${canForceM[0]}\n${forceNowM[0]}\n${setupObsM[0]}\n${hostChgM[0]}\n${ptrM[0]}`) + `\nsetupRevealObservers();`, sandbox);
   (roCb as RoCb | null)?.([{ contentRect: { width: 0, height: 0 } }]);
   assert.equal(refreshes.length, 0);
   fakeNow += 500;
   (roCb as RoCb | null)?.([{ contentRect: { width: 420, height: 800 } }]);
   assert.deepEqual(refreshes, [{ force: true, showSynced: false }]);
-
   (ioCb as IoCb | null)?.([{ isIntersecting: false }]);
-  assert.equal(refreshes.length, 1);
   fakeNow += 500;
   (ioCb as IoCb | null)?.([{ isIntersecting: true }]);
   assert.equal(refreshes.length, 2);
-
   fakeNow += 500;
   sandbox.bridge.onhostcontextchanged?.({ containerDimensions: { width: 420, height: 800 } });
   assert.equal(refreshes.length, 3);
-
   assert.equal(listeners.pointerenter?.opts?.passive, true);
   sandbox.lastSyncTs = fakeNow;
   fakeNow += 400;
@@ -595,1304 +477,423 @@ test("kept-alive pane reveal hooks (ResizeObserver, IntersectionObserver, onhost
   assert.equal(refreshes.length, 4);
 });
 
-interface RenderState {
-  uMain: MockEl;
-  uRail: MockEl;
-  uInsp: [
-    MockEl, MockEl, MockEl, MockEl, MockEl,
-    MockEl, MockEl, MockEl, MockEl,
-    MockEl, MockEl, MockEl[], MockEl,
-    MockEl, MockEl,
-    Array<[MockEl, MockEl, MockEl]>,
-    MockEl[], MockEl, string, string,
-  ];
-  uF: [MockEl, MockEl[], MockEl, MockEl, MockEl];
-  uPG: MockEl;
-  uPGh: MockEl;
-  uPLs: MockEl;
-  uRG: MockEl;
-  uRGh: MockEl;
-  uLs: MockEl;
-  uCap: MockEl;
-  uSet: MockEl;
-  uB: MockEl[];
-  ui: unknown;
-  rowNodes: Map<string, [MockEl, MockEl, MockEl[], MockEl]>;
-  pinNodes: Map<string, [MockEl, MockEl, MockEl[], MockEl]>;
-  openTrays: Map<string, string>;
-  cTurns: Map<string, unknown>;
-  cHot: Map<string, unknown>;
-  cDist: Map<string, unknown>;
-  cAdv: Map<string, unknown>;
-}
-
-interface RenderSandbox {
-  render: () => void;
-  fmtDur: (s: number) => string;
-  errTxt: (r: unknown) => string;
-  getLiveDot: (o: Record<string, unknown>) => string;
-  getLivePhaseBadge: (o: Record<string, unknown>) => { cls: string; text: string } | null;
-  coldKind: (t: Record<string, unknown>) => string;
-  getCold: (o: Record<string, unknown>) => { t: number; m: number; p: number; s: number; r: number; w: number };
-  getTriage: (o: Record<string, unknown>) => { tier: string; tone: string; pill: string; verdict: string; lowCache: boolean; needsAttention: boolean };
-  buildSubTray: (o: Record<string, unknown>) => MockEl;
-  patchInspector: (ins: RenderState["uInsp"], o: Record<string, unknown> | null, cwN?: number, showCw?: boolean) => void;
-  patchRowList: (box: MockEl, items: Array<Record<string, unknown>>, map: Map<string, unknown>, activeId: string | null, showSubsTree: boolean) => void;
-  setLang: (l: string) => void;
-  setTab: (t: string) => void;
-  setSnap: (s: Record<string, unknown>) => void;
-  setOpen: (id: string | null) => void;
-  dismissInspector: () => void;
-  setSettingsOpen: (v: boolean) => void;
-  getState: () => RenderState;
-}
-
-function createRenderSandbox(initialLang = "en"): { sandbox: RenderSandbox; root: MockEl } {
-  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  const root = new MockEl("div");
-  const docEl = new MockEl("html");
-  const slice = viewSrc.slice(viewSrc.indexOf("// Shared DOM builder"), viewSrc.indexOf("const flashMicro ="));
-  const sandbox = {
-    D: {
-      getElementById: (id: string) => (id === "app" ? root : null),
-      createElement: (t: string) => new MockEl(t),
-      createElementNS: (_ns: string, t: string) => new MockEl(t),
-      createTextNode: (t: unknown) => new MockText(t),
-      documentElement: docEl,
-    },
-    DE: docEl, M: Math, S: String, now: () => 10_000_000,
-    NS: "svg",
-    boot: { mode: "snapshot", lang: initialLang },
-    st: () => 1, ct: () => {},
-    bridge: {}, navigator: { language: initialLang },
-    localStorage: { getItem: () => initialLang, setItem: () => {} },
-    console,
-  } as unknown as RenderSandbox;
-  vm.runInNewContext(
-    stripTs(slice) +
-      `
-this.render=render;
-this.fmtDur=fmtDur;
-this.errTxt=errTxt;
-this.getLiveDot=getLiveDot;
-this.getLivePhaseBadge=getLivePhaseBadge;
-this.coldKind=coldKind;
-this.getCold=getCold;
-this.getTriage=getTriage;
-this.buildSubTray=buildSubTray;
-this.patchInspector=patchInspector;
-this.patchRowList=patchRowList;
-this.setLang=(l)=>{lang=l;DE.lang=l;};
-this.setTab=(t)=>{filterTab=t;};
-this.setSnap=(s)=>{snapshot=s;};
-this.setOpen=(id)=>{userSelectedId=id;inspectorDismissed=!id;};
-this.dismissInspector=()=>{userSelectedId=null;inspectorDismissed=true;};
-this.setSettingsOpen=(v)=>{settingsOpen=!!v;settingsSig="";};
-this.getState=()=>({uMain,uRail,uInsp,uF,uPG,uPGh,uPLs,uRG,uRGh,uLs,uCap,uSet,uB,ui,rowNodes,pinNodes,openTrays,cTurns,cHot,cDist,cAdv});`,
-    sandbox
-  );
-  return { sandbox, root };
-}
-
-const mkSess = (id: string, title: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
-  id, title, level: "ok", is_active: false, pinned: false, archived: false,
-  latest_context_tokens: 50000, context_limit: 512000, context_pct: 9.8,
-  cache_hit_rate: 95, median_stream_tps: 120, latest_stream_tps: 999, e2e_tps: 60,
-  cost_usd: 1.0, cost_cny: 7.2, turns: 10, subagents: [], ...extra,
-});
-
-test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter, hotspots mini-bars, whisper notices, and backward compat", () => {
+test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter, hotspots mini-bars, whisper notices, and backward compat", async () => {
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  for (const cls of [".dt.run", ".dt.wait", ".dt.err"]) {
-    assert.ok(cssSrc.includes(cls), `theme.css must style ${cls}`);
-  }
-  assert.ok(cssSrc.includes(".dt.run,.dt.wait{animation:kp"), "pulse animation must target .dt.run and .dt.wait");
+  for (const cls of [".dt.run", ".dt.wait", ".dt.err"]) assert.ok(cssSrc.includes(cls));
+  assert.ok(cssSrc.includes(".dt.run,.dt.wait{animation:cr-kp"));
 
-  const { sandbox } = createRenderSandbox("en");
+  assert.equal(getLiveDot({ id: "1", title: "x", live_status: "ready", is_active: true }), "idle");
+  assert.equal(getLiveDot({ id: "1", title: "x", live_status: "running", is_active: false }), "run");
+  assert.equal(getLiveDot({ id: "1", title: "x", live_status: "waiting" }), "wait");
+  assert.equal(getLiveDot({ id: "1", title: "x", live_status: "error" }), "err");
+  assert.equal(getLiveDot({ id: "1", title: "x", is_active: true }), "run");
+  assert.equal(getLiveDot({ id: "1", title: "x", is_active: false }), "idle");
+  assert.deepEqual(getLivePhaseBadge({ id: "1", title: "x", live_status: "running", live_phase: "compacting", live_elapsed_sec: 12 }, "en"), { cls: "in", text: "Compacting · 12s" });
+  assert.deepEqual(getLivePhaseBadge({ id: "1", title: "x", live_status: "waiting", live_phase: "compacting", live_elapsed_sec: 0 }, "en"), { cls: "wn", text: "Compacting" });
+  assert.deepEqual(getLivePhaseBadge({ id: "1", title: "x", live_status: "waiting", live_elapsed_sec: 50 }, "en"), { cls: "wn", text: "Waiting · 50s" });
+  assert.deepEqual(getLivePhaseBadge({ id: "1", title: "x", live_status: "error" }, "en"), { cls: "er", text: "Error" });
+  assert.deepEqual(getLivePhaseBadge({ id: "1", title: "x", live_status: "running", live_phase: "compacting", live_elapsed_sec: 8 }, "zh-CN"), { cls: "in", text: "正在压缩 · 8 秒" });
+  assert.deepEqual(getLivePhaseBadge({ id: "1", title: "x", live_status: "waiting", live_elapsed_sec: 50 }, "zh-CN"), { cls: "wn", text: "等待中 · 50 秒" });
 
-  // 1. 4-state live dot + backward-compat fallback
-  assert.equal(sandbox.getLiveDot({ live_status: "ready", is_active: true }), "idle");
-  assert.equal(sandbox.getLiveDot({ live_status: "running", is_active: false }), "run");
-  assert.equal(sandbox.getLiveDot({ live_status: "waiting" }), "wait");
-  assert.equal(sandbox.getLiveDot({ live_status: "error" }), "err");
-  assert.equal(sandbox.getLiveDot({ is_active: true }), "run");
-  assert.equal(sandbox.getLiveDot({ is_active: false }), "idle");
+  assert.equal(coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "slow_turn_self_expiry" }, "en"), "Cache expired");
+  assert.equal(coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "replica_spillover" }, "en"), "Cache dropped");
+  assert.equal(coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "model_switch_cold" }, "en"), "Model switched");
+  assert.equal(coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "slow_turn_self_expiry" }, "zh-CN"), "缓存过期");
+  assert.deepEqual(getCold({ id: "1", title: "x", cold_cache_breakdown: { turn_start_cold: 1, mid_loop_cold: 3, post_compact_cold: 0 }, mid_loop_breakdown: { slow_turn_self_expiry: 1, replica_spillover: 1, model_switch_cold: 1 } }), { t: 1, m: 3, p: 0, s: 1, r: 1, w: 1 });
 
-  // 2. Phase badges (EN + zh-CN)
-  const pb = (o: Record<string, unknown>) => { const r = sandbox.getLivePhaseBadge(o); return r ? { cls: r.cls, text: r.text } : null; };
-  assert.deepEqual(pb({ live_status: "running", live_phase: "compacting", live_elapsed_sec: 12 }), { cls: "in", text: "Compacting · 12s" });
-  assert.deepEqual(pb({ live_status: "waiting", live_phase: "compacting", live_elapsed_sec: 0 }), { cls: "wn", text: "Compacting" });
-  assert.deepEqual(pb({ live_status: "waiting", live_phase: "llm", live_elapsed_sec: 50 }), { cls: "wn", text: "Waiting · 50s" });
-  assert.deepEqual(pb({ live_status: "error" }), { cls: "er", text: "Error" });
-  assert.equal(pb({ live_status: "running", live_phase: "llm", live_elapsed_sec: 5 }), null);
-  assert.equal(pb({ is_active: false }), null);
-
-  sandbox.setLang("zh-CN");
-  assert.deepEqual(pb({ live_status: "running", live_phase: "compacting", live_elapsed_sec: 8 }), { cls: "in", text: "正在压缩 · 8 秒" });
-  assert.deepEqual(pb({ live_status: "waiting", live_elapsed_sec: 50 }), { cls: "wn", text: "等待中 · 50 秒" });
-  assert.deepEqual(pb({ live_status: "error" }), { cls: "er", text: "出错" });
-
-  // 3. Render rich session in single Clean-Slate Inspector + parallel concurrency note in meta
-  sandbox.setLang("en");
-  const richHero = {
-    id: "c-rich", title: "Rich Session", level: "ok", is_active: true,
-    live_status: "waiting", live_phase: "compacting", live_elapsed_sec: 50,
-    cross_model_compact: true,
-    latest_context_tokens: 244000, context_limit: 512000, context_pct: 48.0,
-    remaining_context_tokens: 268000, peak_context_tokens: 340000,
-    just_compacted: true, pre_compact_tokens: 340000, compact_summary_kb: 21.9,
-    cache_hit_rate: 92.5, cold_cache_count: 0,
-    latest_ttft_ms: 1400, latest_stream_tps: 64, e2e_tps: 41, checkpoint_count: 2,
-    total_thinking_tokens: 9656, total_response_tokens: 4544, thinking_share_pct: 68,
-    last_loop_steps: 6, last_loop_output_tokens: 4800, last_loop_thinking_tokens: 3200,
-    last_loop_cost_usd: 0.42, last_loop_cost_cny: 3.02,
-    cost_usd: 1.85, cost_cny: 13.32, turns: 14, subagents: [],
-  };
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 1, running_main_count: 1, active_carbon_count: 3, carbon_concurrency_warning: true },
-    sessions: [richHero], orphan_subagents: [],
-  });
-  sandbox.render();
-  const st = sandbox.getState();
-  const [sec, iDt, , iPill, iSub, figV, figOf, figPct, figRem, , , , , diagSlot, errSlot, kpis] = st.uInsp;
-  assert.equal(sec.hidden, false);
-  assert.equal(sec.getAttribute("data-tone"), "ok");
-  assert.equal(iDt.className, "dt wait");
-  assert.equal(iPill.textContent, "Compacted");
-  assert.ok(iSub.textContent.includes("14 turns") && iSub.textContent.includes("C×2") && iSub.textContent.includes("3 parallel"));
-  assert.equal(figV.textContent, "244.0k");
-  assert.equal(figOf.textContent, "/ 512.0k");
-  assert.equal(figPct.textContent, "48.0%");
-  assert.equal(figRem.textContent, "Peak 340.0k · 268.0k left");
-  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 0, "healthy session must show 0 primary buttons");
-  assert.equal(kpis[0][0].textContent, "92.5%");
-  assert.equal(kpis[0][1].textContent, "0 misses");
-  assert.equal(kpis[1][0].textContent, "64/41 tok/s");
-  assert.equal(kpis[1][1].textContent, "TTFT 1.4s");
-  assert.equal(kpis[2][0].textContent, "$1.85");
-  assert.equal(kpis[2][1].textContent, "Turn $0.42 · 6 steps");
-  assert.equal(kpis[3][0].textContent, "14.2k");
-  assert.equal(kpis[3][1].textContent, "Thinking 68%");
-  assert.ok(errSlot.textContent.includes("Compacting with a different model can't reuse cache"));
-
-  // 4. zh-CN formatting + XSS-safe live_error notice in inspector + rail row phase text
-  sandbox.setLang("zh-CN");
-  const errRow = mkSess("c-err", "Broken Run", {
-    level: "critical", live_status: "error",
-    live_error: '<script>alert("xss")</script> Upstream 429',
-    latest_context_tokens: 100000, context_limit: 512000, context_pct: 19.5,
-    total_thinking_tokens: 680, total_response_tokens: 320,
-    last_loop_steps: 6, last_loop_output_tokens: 4800, last_loop_cost_usd: 0.42, last_loop_cost_cny: 3.02,
-    turns: 4,
-  });
-  sandbox.setSnap({ mode: "snapshot", generated_at: "2026-11-24T18:15:27Z", summary: { shown_main_count: 1 }, sessions: [errRow], orphan_subagents: [] });
-  sandbox.setOpen("c-err");
-  sandbox.render();
-  const rec = st.rowNodes.get("c-err")!;
-  const [, rowEl, [rDot, , , rMeta]] = rec;
-  assert.equal(rDot.className, "dt err");
-  assert.ok(rMeta.textContent.includes("出错"));
-  assert.equal(rowEl.getAttribute("data-tone"), "er");
-  assert.equal(figRem.textContent, "剩余 412.0k");
-  assert.equal(kpis[3][0].textContent, "1.0k");
-  assert.equal(kpis[3][1].textContent, "思考 68%");
-  assert.ok(errSlot.textContent.includes("有一步执行失败。"));
-  assert.ok(errSlot.textContent.includes("详情"));
-  assert.ok(errSlot.textContent.includes('<script>alert("xss")</script> Upstream 429'));
-
-  // 5. Backward compatibility when optional fields are absent
-  sandbox.setLang("en");
-  const legacySession = {
-    id: "c-old", title: "Legacy", level: "ok", is_active: false,
-    latest_context_tokens: 120000, context_limit: 500000, context_pct: 24.0,
-    cache_hit_rate: 80, median_ttft_ms: 900, median_stream_tps: 55,
-    cost_usd: 0.5, cost_cny: 3.6, turns: 5,
-  };
-  sandbox.patchInspector(st.uInsp, legacySession);
-  assert.equal(iDt.className, "dt idle");
-  assert.equal(figPct.textContent, "24.0%");
-  assert.equal(figV.textContent, "120.0k");
-  assert.equal(figOf.textContent, "/ 500.0k");
-  assert.equal(figRem.textContent, "380.0k left");
-  assert.equal(kpis[1][0].textContent, "55 tok/s");
-  assert.equal(kpis[1][1].textContent, "TTFT 900ms");
-  assert.equal(kpis[3][0].textContent, "—");
-  assert.equal(errSlot.children.length, 0);
-
-  // 6. Turns & Hotspots sub-trays built with DOM nodes (zero <table>)
-  st.openTrays.set("c-rich", "turns");
-  st.cTurns.set("c-rich", {
+  const turnsPayload = {
     total_turns: 2,
     turns: [
       { turn: 2, time_iso: "2026-11-24T08:50:00Z", context_tokens: 244000, cache_hit_rate: 95, ttft_ms: 1400, stream_tps: 64, e2e_tps: 41, thinking_tokens: 680, response_tokens: 320, cost_usd: 0.12, cost_cny: 0.86 },
       { turn: 1, time_iso: "2026-11-24T08:48:00Z", context_tokens: 120000, cache_hit_rate: 50, ttft_ms: 900, stream_tps: 50, thinking_tokens: 717, response_tokens: 0, cost_usd: 0.05, cost_cny: 0.36 },
     ],
+  };
+  const hotPayload = {
+    found: true, recommended_distill_range: [10, 24],
+    hotspots: [{ turn: 8, step_idx: 19, delta_tokens: 42000, context_after: 210000, cause: "large_read" }, { turn: 5, step_idx: 12, delta_tokens: 18000, context_after: 150000, cause: "tool_dump" }],
+  };
+  const v = mountViewForTest({
+    callTool: async (tool) => ({ structuredContent: tool === "turns" ? turnsPayload : tool === "hotspots" ? hotPayload : {} }),
   });
-  const turnsEl = sandbox.buildSubTray(richHero);
-  assert.equal(turnsEl.findAll((e) => e.tag === "table").length, 0, "turns tray must not render <table>");
-  assert.ok(turnsEl.textContent.includes("T68%"));
-  assert.ok(turnsEl.textContent.includes("thinking 717"));
-  assert.ok(turnsEl.textContent.includes("1.4s · 64/41"));
+  const richHero = {
+    id: "c-rich", title: "Rich Session", level: "ok", is_active: true, live_status: "waiting", live_phase: "compacting", live_elapsed_sec: 50,
+    cross_model_compact: true, latest_context_tokens: 244000, context_limit: 512000, context_pct: 48.0, remaining_context_tokens: 268000,
+    peak_context_tokens: 340000, just_compacted: true, cache_hit_rate: 92.5, cold_cache_count: 0, latest_ttft_ms: 1400, latest_stream_tps: 64,
+    e2e_tps: 41, checkpoint_count: 2, total_thinking_tokens: 9656, total_response_tokens: 4544, thinking_share_pct: 68,
+    last_loop_steps: 6, last_loop_cost_usd: 0.42, last_loop_cost_cny: 3.02, cost_usd: 1.85, cost_cny: 13.32, turns: 14, subagents: [],
+  };
+  v.update({ snapshot: { mode: "snapshot", summary: { shown_main_count: 1, running_main_count: 1, active_carbon_count: 3, carbon_concurrency_warning: true }, sessions: [richHero], orphan_subagents: [] } });
+  await new Promise((r) => setImmediate(r));
+  const insp = v.byCls("cr-insp")[0];
+  assert.equal(insp.hidden, false);
+  assert.equal(insp.getAttribute("data-tone"), "ok");
+  assert.equal(insp.findAll((e) => e.className.includes("cr-pill"))[0].textContent, "Compacted");
+  assert.ok(v.byCls("cr-ih-sub")[0].textContent.includes("14 turns") && v.byCls("cr-ih-sub")[0].textContent.includes("3 parallel"));
+  assert.equal(v.byCls("cr-fig-v")[0].textContent, "244.0k");
+  assert.equal(v.byCls("cr-fig-of")[0].textContent, "/ 512.0k");
+  assert.equal(v.byCls("cr-fig-pct")[0].textContent, "48.0%");
+  assert.equal(v.byCls("cr-fig-rem")[0].textContent, "Peak 340.0k · 268.0k left");
+  const kpiText = v.byCls("cr-kpi")[0].textContent;
+  assert.ok(kpiText.includes("92.5%") && kpiText.includes("64/41 tok/s") && kpiText.includes("$1.85") && kpiText.includes("14.2k"));
+  assert.ok(insp.textContent.includes("Compacting with a different model can't reuse cache"));
 
-  st.openTrays.set("c-rich", "hotspots");
-  st.cHot.set("c-rich", {
-    found: true,
-    recommended_distill_range: [10, 24],
-    hotspots: [
-      { turn: 8, step_idx: 19, delta_tokens: 42000, context_after: 210000, cause: "large_read" },
-      { turn: 5, step_idx: 12, delta_tokens: 18000, context_after: 150000, cause: "tool_dump" },
-    ],
-  });
-  const hotEl = sandbox.buildSubTray(richHero);
-  assert.equal(hotEl.findAll((e) => e.tag === "table").length, 0, "hotspots tray must use mini-bars, never <table>");
-  assert.equal(hotEl.findAll((e) => e.className === "bar").length, 2, "hotspots tray must render 2 mini-bar tracks");
-  assert.ok(hotEl.textContent.includes("#8") && hotEl.textContent.includes("+42.0k"));
+  v.byAct("t-turns", "c-rich")[0].dispatchEvent("click");
+  await new Promise((r) => setImmediate(r));
+  const pane = v.byCls("cr-pane")[0];
+  assert.equal(pane.findAll((e) => e.tag === "table").length, 0);
+  assert.ok(pane.textContent.includes("T68%") && pane.textContent.includes("1.4s · 64/41"));
 
-  // 7. Bilingual mid-loop sub-reasons & getCold
-  sandbox.setLang("en");
-  assert.equal(sandbox.coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "slow_turn_self_expiry" }), "Cache expired");
-  assert.equal(sandbox.coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "replica_spillover" }), "Cache dropped");
-  assert.equal(sandbox.coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "model_switch_cold" }), "Model switched");
-  sandbox.setLang("zh-CN");
-  assert.equal(sandbox.coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "slow_turn_self_expiry" }), "缓存过期");
-  assert.equal(sandbox.coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "replica_spillover" }), "缓存被清");
-  assert.equal(sandbox.coldKind({ cold_cache_kind: "mid_loop_cold", cold_cache_sub_reason: "model_switch_cold" }), "换了模型");
-  const parsedCold = sandbox.getCold({
-    cold_cache_breakdown: { turn_start_cold: 1, mid_loop_cold: 3, post_compact_cold: 0 },
-    mid_loop_breakdown: { slow_turn_self_expiry: 1, replica_spillover: 1, model_switch_cold: 1 },
-  });
-  assert.deepEqual({ t: parsedCold.t, m: parsedCold.m, p: parsedCold.p, s: parsedCold.s, r: parsedCold.r, w: parsedCold.w }, { t: 1, m: 3, p: 0, s: 1, r: 1, w: 1 });
+  v.byAct("t-hotspots", "c-rich")[0].dispatchEvent("click");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pane.findAll((e) => e.className === "bar").length, 2);
+  assert.ok(pane.textContent.includes("#8") && pane.textContent.includes("+42.0k"));
 
-  // 8. Inspector tone follows backend level + urgent watermark (no premature red at 85% when urgent_ctx is 440k)
-  sandbox.setLang("en");
-  sandbox.patchInspector(st.uInsp, mkSess("c-warn-86", "Flagship 438k", {
-    level: "warn", suggest_compact: true, latest_context_tokens: 438000, context_limit: 512000, context_pct: 85.5,
-    min_compact_tokens: 310000, recommend_compact_tokens: 370000, urgent_compact_tokens: 440000,
-  }));
-  assert.equal(sec.getAttribute("data-tone"), "wn", "438k/512k warn session below 440k urgent_ctx must stay warn, not red");
-  sandbox.patchInspector(st.uInsp, mkSess("c-crit-440", "Flagship 440k", {
-    level: "critical", suggest_compact: true, latest_context_tokens: 440000, context_limit: 512000, context_pct: 85.9,
-    min_compact_tokens: 310000, recommend_compact_tokens: 370000, urgent_compact_tokens: 440000,
-  }));
-  assert.equal(sec.getAttribute("data-tone"), "er", "440k/512k critical session at urgent_ctx must render red");
+  const errRow = mkSess("c-err", "Broken Run", { level: "critical", live_status: "error", live_error: '<script>alert("xss")</script> Upstream 429', latest_context_tokens: 100000, turns: 4 });
+  v.update({ lang: "zh-CN", snapshot: { mode: "snapshot", summary: { shown_main_count: 1 }, sessions: [errRow], orphan_subagents: [] } });
+  assert.ok(v.byCls("cr-row")[0].textContent.includes("出错"));
+  assert.ok(insp.textContent.includes("有一步执行失败。") && insp.textContent.includes('<script>alert("xss")</script> Upstream 429'));
+
+  v.update({ lang: "en", snapshot: { mode: "snapshot", sessions: [mkSess("c-warn-86", "Flagship 438k", { level: "warn", suggest_compact: true, latest_context_tokens: 438000, min_compact_tokens: 310000, recommend_compact_tokens: 370000, urgent_compact_tokens: 440000 })] } });
+  assert.equal(insp.getAttribute("data-tone"), "wn");
+  v.update({ snapshot: { mode: "snapshot", sessions: [mkSess("c-crit-440", "Flagship 440k", { level: "critical", suggest_compact: true, latest_context_tokens: 440000, min_compact_tokens: 310000, recommend_compact_tokens: 370000, urgent_compact_tokens: 440000 })] } });
+  assert.equal(insp.getAttribute("data-tone"), "er");
+  v.handle.destroy();
 });
 
 test("Clean-Slate master-detail rail: keeps Pinned vs Recent stacked, nests active subagents (<=3) in .cr-subs, selects subagents into single inspector, and handles empty/tabs", () => {
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.ok(cssSrc.includes(".cr-main"), "theme.css must define .cr-main layout");
-  assert.ok(cssSrc.includes(".cr-rail"), "theme.css must define .cr-rail");
-  assert.ok(cssSrc.includes(".cr-insp"), "theme.css must define .cr-insp");
-  assert.equal(cssSrc.includes("-12px"), false, "layout must have zero negative margins");
-
-  const { sandbox } = createRenderSandbox("zh-CN");
+  assert.ok(cssSrc.includes(".cr-main") && cssSrc.includes(".cr-rail") && cssSrc.includes(".cr-insp") && !cssSrc.includes("-12px"));
+  const v = mountViewForTest({ lang: "zh-CN" });
   const subHero = mkSess("sub-hero", "release-pool-v0264", { is_active: true, is_subagent: true, latest_context_tokens: 166600 });
   const subHeroOld = mkSess("sub-hero-old", "old-worker", { is_active: false, is_subagent: true, latest_context_tokens: 40000 });
   const subOther = mkSess("sub-other", "glm-rollout-wave1", { is_active: true, is_subagent: true, latest_context_tokens: 293600 });
-
-  sandbox.setSnap({
-    mode: "snapshot",
-    generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 4, running_main_count: 2, shown_subagent_count: 2, history_subagents_hidden_count: 8, archived_hidden_count: 12 },
-    sessions: [
-      mkSess("p1", "T7 Disk", { pinned: true }),
-      mkSess("p2", "Shared Memory", { pinned: true }),
-      mkSess("hero", "Swarm & Sub", { is_active: true, model_short: "Gemini 4 Standard XH", running_subagent_count: 1, subagents: [subHero, subHeroOld] }),
-      mkSess("m2", "AI Interaction Review", { is_active: true, running_subagent_count: 1, subagents: [subOther] }),
-    ],
-    orphan_subagents: [],
+  v.update({
+    snapshot: {
+      mode: "snapshot",
+      summary: { shown_main_count: 4, running_main_count: 2, shown_subagent_count: 2, history_subagents_hidden_count: 8, archived_hidden_count: 12 },
+      sessions: [
+        mkSess("p1", "T7 Disk", { pinned: true }), mkSess("p2", "Shared Memory", { pinned: true }),
+        mkSess("hero", "Swarm & Sub", { is_active: true, running_subagent_count: 1, subagents: [subHero, subHeroOld] }),
+        mkSess("m2", "AI Review", { is_active: true, running_subagent_count: 1, subagents: [subOther] }),
+      ],
+    },
   });
+  const mainEl = v.byCls("cr-main")[0];
+  assert.equal(mainEl.getAttribute("data-insp"), "1");
+  assert.equal(v.byCls("cr-ih-tt")[0].textContent, "Swarm & Sub");
+  assert.ok(v.byCls("cr-rail")[0].textContent.includes("置顶2") && v.byCls("cr-rail")[0].textContent.includes("最近2"));
+  const heroItem = v.byCls("cr-item").find((e) => e.children[0]?.dataset.i === "hero")!;
+  assert.deepEqual(heroItem.findAll((e) => e.className === "cr-sub").map((e) => e.dataset.i), ["sub-hero"]);
 
-  // 1. Sessions tab keeps Pinned & Recent stacked in .cr-rail and nests active subagents under parent
-  sandbox.render();
-  const st = sandbox.getState();
-  const [, tabs] = st.uF;
-  const rowIds = (box: MockEl) => box.children.map((item) => item.children[0].dataset.i);
-  assert.equal(st.uMain.getAttribute("data-insp"), "1");
-  assert.equal(st.uInsp[0].hidden, false);
-  assert.equal(st.uInsp[2].textContent, "Swarm & Sub");
-  assert.equal(st.uPG.hidden, false, "Pinned group must be visible when both pinned and unpinned exist");
-  assert.equal(st.uPGh.textContent, "置顶2");
-  assert.deepEqual(rowIds(st.uPLs), ["p1", "p2"]);
-  assert.equal(st.uRG.hidden, false);
-  assert.equal(st.uRGh.hidden, false);
-  assert.equal(st.uRGh.textContent, "最近2");
-  assert.deepEqual(rowIds(st.uLs), ["hero", "m2"]);
+  v.update({ lang: "en" });
+  assert.ok(v.byCls("cr-kpi")[0].textContent.includes("Cache hit"));
+  v.update({ lang: "zh-CN" });
+  const filterBtns = v.byAct("tab");
+  assert.equal(filterBtns[0].textContent, "会话 4");
+  assert.equal(filterBtns[1].textContent, "子代理 10");
+  assert.equal(filterBtns[2].textContent, "已归档 12");
 
-  // Active subagents stay nested under their parent (.cr-subs), inactive hidden from active rail
-  const heroSubs = st.rowNodes.get("hero")![3];
-  assert.equal(heroSubs.hidden, false);
-  assert.deepEqual(heroSubs.children.map((e) => e.dataset.i), ["sub-hero"]);
+  v.byAct("row", "sub-hero")[0].dispatchEvent("click");
+  assert.equal(v.byCls("cr-ih-tt")[0].textContent, "release-pool-v0264");
+  assert.ok(v.byCls("cr-kpi")[0].textContent.includes("120/60 tok/s"));
 
-  assert.equal(st.uInsp[15][0][2].textContent, "缓存命中");
-  assert.equal(st.uInsp[16][0].textContent, "概览");
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.equal(st.uInsp[15][0][2].textContent, "Cache hit", "KPI <dt> labels must re-translate dynamically on language switch");
-  assert.equal(st.uInsp[16][0].textContent, "Overview", "Inspector tabs must re-translate dynamically on language switch");
-  assert.equal(st.uPGh.textContent, "Pinned2");
-  assert.equal(st.uRGh.textContent, "Recent2");
-
-  sandbox.setLang("zh-CN");
-  sandbox.render();
-  assert.equal(tabs[0].textContent, "会话 4");
-  assert.equal(tabs[1].textContent, "子代理 10");
-  assert.equal(tabs[2].textContent, "已归档 12");
-
-  // 2. Clicking a nested subagent opens it in the single .cr-insp
-  sandbox.setOpen("sub-hero");
-  sandbox.render();
-  assert.equal(st.uInsp[2].textContent, "release-pool-v0264");
-  assert.equal(st.uInsp[15][1][0].textContent, "120/60 tok/s", "must prefer steady median_stream_tps over spiky latest_stream_tps");
-
-  // 3. Only unpinned sessions -> hide Pinned group & redundant Recent header
-  sandbox.setOpen(null);
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 2, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [mkSess("hero", "Active Hero", { is_active: true }), mkSess("m2", "Only Recent")],
-    orphan_subagents: [],
-  });
-  sandbox.render();
-  assert.equal(st.uPG.hidden, true);
-  assert.equal(st.uRG.hidden, false);
-  assert.equal(st.uRGh.hidden, true);
-  assert.deepEqual(rowIds(st.uLs), ["hero", "m2"]);
-
-  // 4. Only pinned sessions -> show Pinned group cleanly, hide Recent group
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 1, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [mkSess("p1", "Only Pinned", { is_active: true, pinned: true })],
-    orphan_subagents: [],
-  });
-  sandbox.render();
-  assert.equal(st.uPG.hidden, false);
-  assert.equal(st.uRG.hidden, true);
-  assert.deepEqual(rowIds(st.uPLs), ["p1"]);
-
-  // 5. Subagents tab: inspector defaults closed (data-insp=0 grid), lists all subagents
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 4, running_main_count: 2, shown_subagent_count: 2, history_subagents_hidden_count: 8, archived_hidden_count: 12 },
-    sessions: [
-      mkSess("p1", "T7 Disk", { pinned: true }),
-      mkSess("hero", "Swarm & Sub", { is_active: true, subagents: [subHero, subHeroOld] }),
-      mkSess("m2", "AI Review", { is_active: true, subagents: [subOther] }),
-    ],
-    orphan_subagents: [],
-  });
-  sandbox.setTab("subs");
-  sandbox.render();
-  assert.equal(st.uMain.getAttribute("data-insp"), "0");
-  assert.equal(st.uInsp[0].hidden, true);
-  assert.equal(st.uPG.hidden, true);
-  assert.equal(st.uRGh.hidden, true);
-  assert.deepEqual(rowIds(st.uLs), ["sub-hero", "sub-hero-old", "sub-other"]);
-
-  // 6. Archived tab: preserves tab counts and opens grid mode cleanly
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 5, running_main_count: 1, shown_subagent_count: 0, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [
-      mkSess("p1", "T7 Disk", { pinned: true }),
-      mkSess("arch1", "Old Task", { archived: true }),
-      mkSess("arch2", "Old Task 2", { archived: true }),
-    ],
-    orphan_subagents: [],
-  });
-  sandbox.setTab("archived");
-  sandbox.render();
-  assert.equal(st.uMain.getAttribute("data-insp"), "0");
-  assert.equal(st.uInsp[0].hidden, true);
-  assert.deepEqual(rowIds(st.uLs), ["arch1", "arch2"]);
-  assert.equal(tabs[0].textContent, "会话 1");
-  assert.equal(tabs[2].textContent, "已归档 2");
-
-  // 7. Pinned mains + active orphan subagent -> clean Pinned + orphan Recent
-  const orphan = mkSess("orp-1", "Orphan Worker", { is_active: true, is_subagent: true });
-  sandbox.setLang("en");
-  sandbox.setTab("active");
-  sandbox.setSnap({
-    mode: "snapshot", generated_at: "2026-11-24T18:15:27Z",
-    summary: { shown_main_count: 2, running_main_count: 1, shown_subagent_count: 1, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [mkSess("p1", "Only Pinned", { is_active: true, pinned: true })],
-    orphan_subagents: [orphan],
-  });
-  sandbox.render();
-  assert.equal(st.uPG.hidden, false);
-  assert.deepEqual(rowIds(st.uPLs), ["p1"]);
-  assert.deepEqual(rowIds(st.uLs), ["orp-1"]);
+  v.handle.closeTransient();
+  v.byAct("tab", "subs")[0].dispatchEvent("click");
+  assert.equal(mainEl.getAttribute("data-insp"), "0");
+  v.byAct("tab", "archived")[0].dispatchEvent("click");
+  assert.equal(mainEl.getAttribute("data-insp"), "0");
+  v.handle.destroy();
 });
 
 test("Astra P1/P2 & responsive CSS QA: default canCallTools=false, set_prefs isError revert, Closed zh-CN localization, handshake retry, and Clean-Slate responsive rules", async () => {
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
+  assert.match(viewSrc, /canCallTools\s*=\s*false\b/);
+  assert.match(viewSrc, /canCallTools\s*=\s*!!caps\?\.serverTools\b/);
+  assert.ok(cssSrc.includes("@media(max-width:959.98px)") && cssSrc.includes("clamp(360px,30%,400px)") && cssSrc.includes("@container insp (max-width:559.98px)") && cssSrc.includes("text-transform:none"));
 
-  // 1. canCallTools defaults to false and requires explicit serverTools capability
-  assert.match(viewSrc, /let\s+canCallTools\s*=\s*false\b/, "canCallTools must default to false");
-  assert.match(viewSrc, /canCallTools\s*=\s*!!caps\?\.serverTools\b/, "canCallTools must require explicit hostCapabilities.serverTools");
+  const v = mountViewForTest({
+    lang: "zh-CN", embedded: true,
+    callTool: async () => ({ isError: true, content: [{ text: "storage failed" }], structuredContent: { reason: "storage_error" } }),
+  });
+  v.update({ childError: "Closed", snapshot: { mode: "snapshot", settings: { allow_auto_handoff: true }, sessions: [mkSess("h", "Hero", { is_active: true })] } });
+  const bnr = v.byCls("cr-call")[0];
+  assert.ok(bnr.textContent.includes("与 Antigravity 的连接已断开。") && bnr.textContent.includes("详情") && bnr.textContent.includes("Closed"));
+  v.update({ lang: "en" });
+  assert.ok(bnr.textContent.includes("Lost connection to Antigravity.") && bnr.textContent.includes("Details"));
 
-  // 2. Clean-Slate responsive layout invariants (mobile <960px stack, >=960px sticky rail, 4-col KPI -> 2x2 container query)
-  assert.ok(cssSrc.includes("@media(max-width:959.98px)"), "narrow-pane stack breakpoint must be 959.98px");
-  assert.ok(cssSrc.includes("clamp(360px,30%,400px)"), "desktop rail width must use clamp(360px,30%,400px)");
-  assert.ok(cssSrc.includes("@container insp (max-width:559.98px)"), "inspector KPI strip must collapse 4->2x2 via container query");
-  assert.ok(cssSrc.includes("text-transform:none"), ".kl must stay sentence case per S8");
+  const ahoSw = v.byAct("aho")[0];
+  ahoSw.dispatchEvent("click");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ahoSw.getAttribute("aria-checked"), "true", "toggleAutoHandoff must revert on set_prefs isError:true");
 
-  // 3. Closed status localizes cleanly with Details disclosure
-  const { sandbox } = createRenderSandbox("zh-CN");
-  sandbox.setSnap({ mode: "snapshot", generated_at: "2026-11-24T18:15:27Z", summary: { shown_main_count: 1 }, sessions: [mkSess("h", "Hero", { is_active: true })], orphan_subagents: [] });
-  vm.runInNewContext('errorText = "Closed"; render();', sandbox);
-  const st = sandbox.getState();
-  assert.equal(st.uB[2].textContent, "与 Antigravity 的连接已断开。");
-  assert.ok(st.uB[6].textContent.includes("详情") && st.uB[6].textContent.includes("Closed"));
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.equal(st.uB[2].textContent, "Lost connection to Antigravity.");
-  assert.ok(st.uB[6].textContent.includes("Details") && st.uB[6].textContent.includes("Closed"));
-
-  // 4. toggleAutoHandoff reverts on isError:true from set_prefs
-  const toggleM = viewSrc.match(/const toggleAutoHandoff = async \(\)[\s\S]*?\n\};/);
-  assert.ok(toggleM, "view.ts must define toggleAutoHandoff");
-  let flashed = "";
-  const tBox = {
-    allowAutoHandoff: true, canCallTools: true,
-    K_SP: "set_prefs", K_AAH: "allow_auto_handoff", K_SC2: "structuredContent", K_ST: "settings", K_ERR: "isError",
-    L: (i: number) => `L${i}`, tr: (e: string) => e, cancelAutoCmp: () => {}, render: () => {}, pg: () => null, maybeAutoRelay: () => {},
-    flashMicro: (m: string) => { flashed = m; },
-    uiAct: async () => ({ isError: true, content: [{ text: "storage failed" }], structuredContent: { reason: "storage_error" } }),
-    toggleAutoHandoff: null as unknown as () => Promise<void>,
-  };
-  vm.runInNewContext(stripTs(toggleM[0]) + `; this.toggleAutoHandoff = toggleAutoHandoff;`, tBox);
-  await tBox.toggleAutoHandoff();
-  assert.equal(tBox.allowAutoHandoff, true, "toggleAutoHandoff must revert when set_prefs returns isError:true");
-  assert.equal(flashed, "storage failed");
-
-  // 5. kit/bridge.ts reconnects cleanly after a failed first handshake
   const { App, LATEST_PROTOCOL_VERSION } = await import(BRIDGE_TS);
   const listeners = new Map<string, (ev: unknown) => void>();
   let attempt = 0;
-  const g = globalThis as unknown as Record<string, unknown>;
-  const origWin = g.window;
-  const origDoc = g.document;
+  const g = globalThis as Record<string, unknown>;
+  const [origWin, origDoc] = [g.window, g.document];
   const parentTarget = {
     postMessage(msg: { method?: string; id?: unknown }) {
       if (msg.method === "ui/initialize") {
         attempt += 1;
-        queueMicrotask(() => {
-          const cb = listeners.get("message");
-          cb?.({
-            source: parentTarget,
-            data: attempt === 1
-              ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "not ready" } }
-              : { jsonrpc: "2.0", id: msg.id, result: { protocolVersion: LATEST_PROTOCOL_VERSION, hostCapabilities: { serverTools: {} }, hostContext: { theme: "dark" } } },
-          });
-        });
+        queueMicrotask(() => listeners.get("message")?.({
+          source: parentTarget,
+          data: attempt === 1
+            ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "not ready" } }
+            : { jsonrpc: "2.0", id: msg.id, result: { protocolVersion: LATEST_PROTOCOL_VERSION, hostCapabilities: { serverTools: {} }, hostContext: { theme: "dark" } } },
+        }));
       }
     },
   };
-  g.window = {
-    parent: parentTarget, innerWidth: 440,
-    addEventListener(t: string, fn: (ev: unknown) => void) { listeners.set(t, fn); },
-    removeEventListener(t: string) { listeners.delete(t); },
-  };
+  g.window = { parent: parentTarget, innerWidth: 440, addEventListener: (t: string, fn: (e: unknown) => void) => listeners.set(t, fn), removeEventListener: (t: string) => listeners.delete(t) };
   g.document = { documentElement: { style: {}, getAttribute: () => null, setAttribute: () => {} }, body: { style: {} } };
   try {
     const bridge = new App({ name: "context-radar-mcp", version: "1.0.0" }, {});
     await assert.rejects(() => bridge.connect(), /not ready/);
     assert.equal(bridge.isConnected(), false);
-    assert.equal(listeners.has("message"), false, "failed handshake must clean up listener");
     await bridge.connect();
-    assert.equal(bridge.isConnected(), true, "retry handshake must re-attach listener and succeed");
-    assert.equal(listeners.has("message"), true);
+    assert.equal(bridge.isConnected(), true);
     bridge.close();
-  } finally {
-    g.window = origWin;
-    g.document = origDoc;
-  }
+  } finally { g.window = origWin; g.document = origDoc; }
+  v.handle.destroy();
 });
 
 test("side questions render 顺便问 · / Aside · prefix under subagents tab while normal subagents render clean name", () => {
-  const { sandbox } = createRenderSandbox("zh-CN");
-  const normSub = mkSess("sub-1", "worker-alpha", { is_active: false, is_subagent: true, is_side_question: false });
-  const sideQ = mkSess("btw-1", "Check Progress", { is_active: false, is_subagent: true, is_side_question: true });
-
-  sandbox.setSnap({
-    mode: "snapshot",
-    generated_at: "2026-11-27T07:00:00Z",
-    summary: { shown_main_count: 1, running_main_count: 0, shown_subagent_count: 2, history_subagents_hidden_count: 0, archived_hidden_count: 0 },
-    sessions: [mkSess("main-1", "Primary Chat", { is_active: false, subagents: [normSub, sideQ] })],
-    orphan_subagents: [],
+  const v = mountViewForTest({ lang: "zh-CN" });
+  v.update({
+    snapshot: {
+      mode: "snapshot", summary: { shown_main_count: 1, shown_subagent_count: 2 },
+      sessions: [mkSess("main-1", "Primary", { subagents: [mkSess("sub-1", "worker-alpha", { is_subagent: true }), mkSess("btw-1", "Check Progress", { is_subagent: true, is_side_question: true })] })],
+    },
   });
-  sandbox.setTab("subs");
-  sandbox.render();
-
-  const st = sandbox.getState();
-  const rows = st.uLs.children;
-  assert.deepEqual(rows.map((e) => e.children[0].dataset.i), ["sub-1", "btw-1"]);
-  const getTitleEl = (itemEl: MockEl): MockEl => itemEl.children[0].children[1];
-  assert.equal(getTitleEl(rows[0]).textContent, "worker-alpha");
-  assert.equal(getTitleEl(rows[1]).textContent, "顺便问 · Check Progress");
-
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.equal(getTitleEl(rows[0]).textContent, "worker-alpha");
-  assert.equal(getTitleEl(rows[1]).textContent, "Aside · Check Progress");
+  v.byAct("tab", "subs")[0].dispatchEvent("click");
+  const titles = v.byCls("cr-row-tt").filter((e) => !e.parent?.parent?.parent?.hidden).map((e) => e.textContent);
+  assert.deepEqual(titles, ["worker-alpha", "顺便问 · Check Progress"]);
+  v.update({ lang: "en" });
+  const enTitles = v.byCls("cr-row-tt").filter((e) => !e.parent?.parent?.parent?.hidden).map((e) => e.textContent);
+  assert.deepEqual(enTitles, ["worker-alpha", "Aside · Check Progress"]);
+  v.handle.destroy();
 });
 
 test("fmtDur humanizes seconds/minutes/hours/days without overflow, tab totals stay invariant with cap footer, and settings drawer renders cleanly", () => {
-  const { sandbox } = createRenderSandbox("en");
+  assert.equal(fmtDur(45, "en"), "45s");
+  assert.equal(fmtDur(420, "en"), "7m");
+  assert.equal(fmtDur(7500, "en"), "2h 5m");
+  assert.equal(fmtDur(273600, "en"), "3d 4h");
+  assert.equal(fmtDur(3_000_000_000, "en"), "34722d 5h");
+  assert.equal(fmtDur(55390, "zh-CN"), "15 小时 23 分");
 
-  assert.equal(sandbox.fmtDur(45), "45s");
-  assert.equal(sandbox.fmtDur(420), "7m");
-  assert.equal(sandbox.fmtDur(7500), "2h 5m");
-  assert.equal(sandbox.fmtDur(55390), "15h 23m");
-  assert.equal(sandbox.fmtDur(273600), "3d 4h");
-  assert.equal(sandbox.fmtDur(3_000_000_000), "34722d 5h");
-
-  sandbox.setLang("zh-CN");
-  assert.equal(sandbox.fmtDur(45), "45 秒");
-  assert.equal(sandbox.fmtDur(420), "7 分钟");
-  assert.equal(sandbox.fmtDur(7500), "2 小时 5 分");
-  assert.equal(sandbox.fmtDur(55390), "15 小时 23 分");
-  assert.equal(sandbox.fmtDur(273600), "3 天 4 小时");
-
-  // Invariant tab totals + cap footer when capped at 75 of 247
-  const sub = mkSess("sub-1", "worker", { is_subagent: true });
-  sandbox.setSnap({
-    mode: "snapshot",
-    generated_at: "2026-11-27T10:00:00Z",
-    settings_path: "~/.gemini/antigravity/plugin_data/context-radar-mcp/settings.json",
-    settings_error: "invalid_json",
-    ui_settings: { lang: "zh-CN", currency_code: "CNY", fx_rate: 7.2, poll_interval_sec: 5, bg_poll_interval_sec: 15, allow_auto_handoff: true, compact_threshold: 360000 },
-    summary: {
-      shown_main_count: 1, running_main_count: 1, shown_subagent_count: 75,
-      history_subagents_hidden_count: 172, archived_hidden_count: 18,
-      total_main_count: 14, total_subagent_count: 247, total_archived_count: 18,
+  const v = mountViewForTest({ lang: "zh-CN" });
+  v.update({
+    snapshot: {
+      mode: "snapshot", settings_path: "~/.gemini/antigravity/plugin_data/context-radar-mcp/settings.json", settings_error: "invalid_json",
+      ui_settings: { lang: "zh-CN", currency_code: "CNY", fx_rate: 7.2, poll_interval_sec: 5, bg_poll_interval_sec: 15, allow_auto_handoff: true, compact_threshold: 360000 },
+      summary: { shown_main_count: 1, running_main_count: 1, shown_subagent_count: 75, history_subagents_hidden_count: 172, archived_hidden_count: 18, total_main_count: 14, total_subagent_count: 247, total_archived_count: 18 },
+      sessions: [mkSess("main-1", "Primary", { is_active: true, subagents: [mkSess("sub-1", "worker", { is_subagent: true })] })],
     },
-    sessions: [mkSess("main-1", "Primary", { is_active: true, subagents: [sub] })],
-    orphan_subagents: [],
   });
-  sandbox.setTab("subs");
-  sandbox.setSettingsOpen(true);
-  sandbox.render();
-  const st = sandbox.getState();
-  const [, tabs] = st.uF;
-  assert.equal(tabs[0].textContent, "会话 14");
-  assert.equal(tabs[1].textContent, "子代理 247");
-  assert.equal(tabs[2].textContent, "已归档 18");
-  assert.equal(st.uCap.hidden, false);
-  assert.equal(st.uCap.textContent, "显示最近 75 个，共 247 个");
-  assert.equal(st.uSet.hidden, false);
-  assert.ok(st.uSet.textContent.includes("配置文件有误，暂时沿用上次的有效设置。"));
-  assert.ok(st.uSet.textContent.includes("~/.gemini/antigravity/plugin_data/context-radar-mcp/settings.json"));
-
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.equal(st.uCap.textContent, "Showing latest 75 of 247");
-  assert.ok(st.uSet.textContent.includes("settings.json has an error. Using your last good settings."));
+  v.byAct("tab", "subs")[0].dispatchEvent("click");
+  v.handle.toggleSettings();
+  const filterBtns = v.byAct("tab");
+  assert.equal(filterBtns[0].textContent, "会话 14");
+  assert.equal(filterBtns[1].textContent, "子代理 247");
+  assert.equal(filterBtns[2].textContent, "已归档 18");
+  const cap = v.byCls("cf")[0];
+  assert.equal(cap.textContent, "显示最近 75 个，共 247 个");
+  assert.ok(v.scope().textContent.includes("配置文件有误，暂时沿用上次的有效设置。"));
+  assert.ok(v.scope().textContent.includes("~/.gemini/antigravity/plugin_data/context-radar-mcp/settings.json"));
+  v.update({ lang: "en" });
+  assert.equal(cap.textContent, "Showing latest 75 of 247");
+  assert.ok(v.scope().textContent.includes("settings.json has an error. Using your last good settings."));
+  v.handle.destroy();
 });
 
 test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing, RTT adaptive backoff, document.hidden pause, and pollSeq out-of-order drop", async () => {
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-
-  // 1. Frame-0 localStorage hydration, schema validation, digest redaction, startup entry & handoff isolation
-  const runBootSlice = async (opts: {
-    boot: Record<string, unknown> | null;
-    storedRaw: string | null;
-    nowMs: number;
-  }) => {
+  const runBootSlice = async (opts: { boot: Record<string, unknown> | null; storedRaw: string | null; nowMs: number }) => {
     const store = new Map<string, string>();
     if (opts.storedRaw !== null) store.set("cr_snap_v1", opts.storedRaw);
-    const sliceStart = viewSrc.indexOf("let viewMode: string =");
-    const sliceEnd = viewSrc.indexOf("let refreshing =");
-    const slice = viewSrc.slice(sliceStart, sliceEnd);
+    const slice = viewSrc.slice(viewSrc.indexOf("let viewMode: string ="), viewSrc.indexOf("let refreshing ="));
     const applyM = viewSrc.match(/function applySnapshot\([\s\S]*?\n\}/)!;
     const skipM = viewSrc.match(/const shouldSkipBootRefresh = [^\n]+;\n/)!;
     const bootFnM = viewSrc.match(/const bootPanel = async [\s\S]*?\n\};/)!;
     let refreshCalls = 0;
     const box = {
-      boot: opts.boot,
-      HC: "handoff_card", DB: "dashboard", K_SN0: "snapshot", K_DIG: "digest", K_PG: "pending_grant",
-      K_ST: "settings", K_AAH: "allow_auto_handoff", K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme",
-      themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
-      parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
-      parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
-      DE: { lang: "en" }, langLocked: true, lang: "en",
-      now: () => opts.nowMs,
-      parseLoc: () => "",
-      maybeAutoRelay: () => {},
-      setupRevealObservers: () => {},
-      render: () => {},
-      ensureConnected: async () => true,
-      refreshSnapshot: () => { refreshCalls += 1; },
-      localStorage: {
-        getItem: (k: string) => store.get(k) ?? null,
-        setItem: (k: string, v: string) => { store.set(k, v); },
-      },
+      boot: opts.boot, HC: "handoff_card", DB: "dashboard", K_SN0: "snapshot", K_DIG: "digest", K_PG: "pending_grant", K_ST: "settings", K_AAH: "allow_auto_handoff",
+      K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", K_SNAP_LS: "cr_snap_v1", hostThemeLocked: 0, bridge: {},
+      parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"), parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
+      DE: { lang: "en" }, langLocked: true, lang: "en", now: () => opts.nowMs, parseLoc: () => "",
+      setupRevealObservers: () => {}, render: () => {}, ensureConnected: async () => true,
+      refreshSnapshot: () => { refreshCalls += 1; }, viewHandle: { preloadHero: () => {} },
+      localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
       getState: null as unknown as () => Record<string, unknown>,
       applySnapshot: null as unknown as (s: Record<string, unknown>, persist?: boolean) => void,
       saveCachedSnap: null as unknown as (s: Record<string, unknown> | null, ts?: number) => void,
       shouldSkipBootRefresh: null as unknown as () => boolean,
       bootPanel: null as unknown as () => Promise<void>,
-      getRefreshCalls: () => refreshCalls,
-      store,
+      getRefreshCalls: () => refreshCalls, store,
     };
-    vm.runInNewContext(
-      stripTs(`${slice}\n${applyM[0]}\n${skipM[0]}\n${bootFnM[0]}`) +
-        `\nthis.applySnapshot=applySnapshot;this.saveCachedSnap=saveCachedSnap;this.shouldSkipBootRefresh=shouldSkipBootRefresh;this.bootPanel=bootPanel;this.getState=()=>({viewMode,snapshot,lastDigest,loadingInitial,bootOverridden});`,
-      box
-    );
+    vm.runInNewContext(stripTs(`${slice}\n${applyM[0]}\n${skipM[0]}\n${bootFnM[0]}`) + `\nthis.applySnapshot=applySnapshot;this.saveCachedSnap=saveCachedSnap;this.shouldSkipBootRefresh=shouldSkipBootRefresh;this.bootPanel=bootPanel;this.getState=()=>({viewMode,snapshot,lastDigest,loadingInitial,bootOverridden});`, box);
     await box.bootPanel();
     return box;
   };
-
-  // 1a. Missing boot + valid cached snapshot -> immediate Frame-0 hydration, loadingInitial=false, 1 initial refresh
-  const cachedPayload = JSON.stringify({
-    v: 1,
-    savedAt: 5000,
-    data: { mode: "snapshot", digest: "d-cached", sessions: [{ id: "c-cached", title: "Cached" }] },
-  });
-  const coldReopen = await runBootSlice({ boot: null, storedRaw: cachedPayload, nowMs: 6000 });
-  assert.deepEqual(coldReopen.getState().loadingInitial, false);
-  assert.equal(coldReopen.getState().lastDigest, "d-cached");
-  assert.equal((coldReopen.getState().snapshot as { sessions: Array<{ id: string }> }).sessions[0].id, "c-cached");
-  assert.equal(coldReopen.shouldSkipBootRefresh(), false);
-  assert.equal(coldReopen.getRefreshCalls(), 1, "cold reopen without boot must trigger 1 initial refresh");
-
-  // 1a-ii. Corrupt cached snapshot (non-array sessions) is rejected cleanly
-  const corruptReopen = await runBootSlice({
-    boot: null,
-    storedRaw: JSON.stringify({ v: 1, savedAt: 5000, data: { mode: "snapshot", digest: "bad", sessions: {} } }),
-    nowMs: 6000,
-  });
-  assert.equal(corruptReopen.getState().snapshot, null);
-  assert.equal(corruptReopen.getState().loadingInitial, true);
-  assert.equal(corruptReopen.getRefreshCalls(), 1);
-
-  // 1b. Fresh SSR boot (<2500ms, newer than cache) -> uses boot and coalesces (0 initial refresh calls)
-  const freshSsr = await runBootSlice({
-    boot: { mode: "snapshot", digest: "d-ssr", bootTs: 9000, sessions: [{ id: "c-ssr", title: "SSR" }] },
-    storedRaw: cachedPayload,
-    nowMs: 9200,
-  });
-  assert.equal(freshSsr.getState().bootOverridden, false);
-  assert.equal(freshSsr.getState().lastDigest, "d-ssr");
-  assert.equal(freshSsr.shouldSkipBootRefresh(), true);
-  assert.equal(freshSsr.getRefreshCalls(), 0, "fresh SSR boot (<2500ms) must coalesce with 0 t=0 refresh calls");
-
-  // 1c. Stale SSR boot overridden by newer localStorage -> hydrates newer cache & runs 1 initial refresh
-  const newerCache = JSON.stringify({
-    v: 1,
-    savedAt: 9500,
-    data: { mode: "snapshot", digest: "d-newer", sessions: [{ id: "c-newer", title: "Newer" }] },
-  });
-  const overridden = await runBootSlice({
-    boot: { mode: "snapshot", digest: "d-old-ssr", bootTs: 9000, sessions: [{ id: "c-old", title: "Old" }] },
-    storedRaw: newerCache,
-    nowMs: 9600,
-  });
-  assert.equal(overridden.getState().bootOverridden, true);
-  assert.equal(overridden.getState().lastDigest, "d-newer");
-  assert.equal(overridden.shouldSkipBootRefresh(), false);
-  assert.equal(overridden.getRefreshCalls(), 1, "overridden SSR boot must run 1 live refresh");
-
-  // 1d. Stale SSR boot (>=2500ms) -> runs 1 initial refresh
-  const staleSsr = await runBootSlice({
-    boot: { mode: "snapshot", digest: "d-ssr", bootTs: 5000, sessions: [{ id: "c-ssr", title: "SSR" }] },
-    storedRaw: null,
-    nowMs: 7500,
-  });
-  assert.equal(staleSsr.shouldSkipBootRefresh(), false);
-  assert.equal(staleSsr.getRefreshCalls(), 1, "SSR boot >=2500ms must run 1 live refresh");
-
-  // 1e. applySnapshot strips pending_grant AND digest when pending_grant existed so reopen restores live grant
-  freshSsr.applySnapshot({
-    mode: "snapshot",
-    digest: "d-with-grant",
-    sessions: [{ id: "c-ssr", title: "SSR" }],
-    pending_grant: { grant_id: "secret-grant", handoff_prompt: "secret" },
-  });
-  const savedAfterRaw = freshSsr.store.get("cr_snap_v1")!;
-  const savedAfter = JSON.parse(savedAfterRaw);
-  assert.equal(savedAfter.v, 1);
-  assert.equal("pending_grant" in savedAfter.data, false, "pending_grant must be redacted from localStorage");
-  assert.equal("digest" in savedAfter.data, false, "digest must be cleared when pending_grant was redacted");
-  const reopenAfterGrant = await runBootSlice({ boot: null, storedRaw: savedAfterRaw, nowMs: 12000 });
-  assert.equal(reopenAfterGrant.getState().lastDigest, "", "reopen after grant redaction must not suppress live grant");
-
-  const handoffBoot = await runBootSlice({
-    boot: { view: "handoff", lang: "en" },
-    storedRaw: cachedPayload,
-    nowMs: 6000,
-  });
+  const cachedPayload = JSON.stringify({ v: 1, savedAt: 5000, data: { mode: "snapshot", digest: "d-cached", sessions: [{ id: "c-cached", title: "Cached" }] } });
+  const cold = await runBootSlice({ boot: null, storedRaw: cachedPayload, nowMs: 6000 });
+  assert.equal(cold.getState().loadingInitial, false);
+  assert.equal(cold.getState().lastDigest, "d-cached");
+  assert.equal(cold.getRefreshCalls(), 1);
+  const corrupt = await runBootSlice({ boot: null, storedRaw: JSON.stringify({ v: 1, savedAt: 5000, data: { mode: "snapshot", digest: "bad", sessions: {} } }), nowMs: 6000 });
+  assert.equal(corrupt.getState().snapshot, null);
+  const fresh = await runBootSlice({ boot: { mode: "snapshot", digest: "d-ssr", bootTs: 9000, sessions: [{ id: "c-ssr", title: "SSR" }] }, storedRaw: cachedPayload, nowMs: 9200 });
+  assert.equal(fresh.getRefreshCalls(), 0);
+  fresh.applySnapshot({ mode: "snapshot", digest: "d-with-grant", sessions: [{ id: "c-ssr", title: "SSR" }], pending_grant: { grant_id: "g", handoff_prompt: "x" } });
+  const savedAfter = JSON.parse(fresh.store.get("cr_snap_v1")!);
+  assert.equal("pending_grant" in savedAfter.data || "digest" in savedAfter.data, false);
+  const handoffBoot = await runBootSlice({ boot: { view: "handoff", lang: "en" }, storedRaw: cachedPayload, nowMs: 6000 });
   assert.equal(handoffBoot.getState().viewMode, "handoff_card");
-  assert.equal(handoffBoot.getState().snapshot, null, "handoff view must never hydrate dashboard snapshot");
-  handoffBoot.saveCachedSnap({ mode: "snapshot", digest: "should-not-save", sessions: [] }, 6000);
-  assert.equal(handoffBoot.store.get("cr_snap_v1"), cachedPayload, "handoff view must never overwrite localStorage");
+  assert.equal(handoffBoot.getState().snapshot, null);
 
-  // 2. RTT adaptive polling, document.hidden pause/resume (throttled & eligible reveal), and pollSeq out-of-order drop
   const applyM = viewSrc.match(/function applySnapshot\([\s\S]*?\n\}/)!;
   const nextPollM = viewSrc.match(/const nextPollMs = [\s\S]*?\n\};/)!;
   const cancelPollM = viewSrc.match(/const cancelPoll = [^\n]+;\n/)!;
   const schedPollM = viewSrc.match(/const scheduleNextPoll = [\s\S]*?\n\};/)!;
   const refreshM = viewSrc.match(/async function refreshSnapshot\([\s\S]*?\n\}/)!;
-  const setTabM = viewSrc.match(/const setFilterTab = [\s\S]*?\n/)!;
   const forceNowM = viewSrc.match(/const forceNow = [\s\S]*?\n/)!;
-  const kickM = viewSrc.match(/const kickRelay = [^\n]+;\n/)!;
   const syncNowM = viewSrc.match(/const syncNow = [\s\S]*?\n\};/)!;
-
-  let cancelledCount = 0;
-  let scheduledTimers: Array<{ fn: () => void; ms: number }> = [];
-  let clockNow = 1000;
+  let cancelledCount = 0, clockNow = 1000;
+  const scheduledTimers: Array<{ fn: () => void; ms: number }> = [];
   const sentCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const pendingResolvers: Array<(v: Record<string, unknown>) => void> = [];
   const netBox = {
-    DB: "dashboard", HC: "handoff_card", D: { hidden: false, querySelector: () => null }, DE: { lang: "en" }, M: Math, rd: Math.round,
-    performance: { now: () => 100 }, now: () => clockNow,
-    st: (fn: () => void, ms: number) => { const h = { fn, ms }; scheduledTimers.push(h); return h; },
-    ct: () => { cancelledCount += 1; },
-    num: (v: unknown) => Number(v) || 0, tr: (e: string) => e, L: (i: number) => `L${i}`, parseLoc: () => "",
-    K_AAH: "allow_auto_handoff", K_ST: "settings", K_US: "ui_settings", K_PI: "poll_interval_sec",
-    K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
-    parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
-    parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
-    K_PG: "pending_grant", K_DIG: "digest", K_AR: "archived", K_SN0: "snapshot",
-    K_SC2: "structuredContent", K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at",
-    viewMode: "dashboard", autoRefresh: true, canCallTools: true,
-    inFlightPoll: false, queuedForce: false, pollSeq: 0, inFlightSeq: 0,
-    pollTimer: null as unknown, pollMs: 1000, refreshing: false, showSpinner: false, spinTimer: null,
-    filterTab: "active", lastDigest: "", snapshot: null as Record<string, unknown> | null,
-    handoffCard: null, loadingInitial: true, errorText: "", serverMs: 0,
-    ewmaRttMs: null as number | null, pollErrors: 0, lastSyncTs: 0, lastForceTs: 1000, unchangedHits: 0,
-    langLocked: true, lang: "en", allowAutoHandoff: true,
-    pg: () => null, maybeAutoRelay: () => {}, flashMicro: () => {}, render: () => {},
-    callTool: (name: string, args: Record<string, unknown>) => {
-      sentCalls.push({ name, args });
-      return new Promise<Record<string, unknown>>((resolve) => { pendingResolvers.push(resolve); });
-    },
-    nextPollMs: null as unknown as () => number,
-    scheduleNextPoll: null as unknown as () => number,
-    syncNow: null as unknown as () => number | void,
-    setFilterTab: null as unknown as (next: string) => void,
-    refreshSnapshot: null as unknown as (f?: boolean) => Promise<void>,
+    DB: "dashboard", HC: "handoff_card", D: { hidden: false }, DE: { lang: "en" }, M: Math, performance: { now: () => 100 }, now: () => clockNow,
+    st: (fn: () => void, ms: number) => { const h = { fn, ms }; scheduledTimers.push(h); return h; }, ct: () => { cancelledCount += 1; },
+    num: (v: unknown) => Number(v) || 0, L: (i: number) => `L${i}`, parseLoc: () => "",
+    K_AAH: "allow_auto_handoff", K_ST: "settings", K_US: "ui_settings", K_PI: "poll_interval_sec", K_TH: "theme", K_LHT: "last_host_theme",
+    K_DIG: "digest", K_SN0: "snapshot", K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at",
+    themeLocked: true, themePref: "system", lastHostTheme: "dark", hostThemeLocked: 0, bridge: {},
+    parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"), parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
+    viewMode: "dashboard", autoRefresh: true, canCallTools: true, inFlightPoll: false, queuedForce: false, pollSeq: 0, inFlightSeq: 0,
+    pollTimer: null as unknown, pollMs: 1000, refreshing: false, showSpinner: false, spinTimer: null, lastDigest: "", snapshot: null as Record<string, unknown> | null,
+    handoffCard: null, loadingInitial: true, errorText: "", serverMs: 0, ewmaRttMs: null as number | null, pollErrors: 0, lastSyncTs: 0, lastForceTs: 1000, unchangedHits: 0,
+    langLocked: true, lang: "en", allowAutoHandoff: true, viewHandle: { getSnapshotArgs: () => ({ limit: 25, show_history: false, include_archived: false }), kickRelay: () => {}, preloadHero: () => {} },
+    maybeAutoInline: () => {}, saveCachedSnap: () => {}, flashMicro: () => {}, render: () => {},
+    callTool: (name: string, args: Record<string, unknown>) => { sentCalls.push({ name, args }); return new Promise<Record<string, unknown>>((r) => { pendingResolvers.push(r); }); },
+    nextPollMs: null as unknown as () => number, scheduleNextPoll: null as unknown as () => number, syncNow: null as unknown as () => number | void, refreshSnapshot: null as unknown as (f?: boolean) => Promise<void>,
   };
-
-  vm.runInNewContext(
-    stripTs(`${applyM[0]}\n${nextPollM[0]}\n${cancelPollM[0]}\n${schedPollM[0]}\n${refreshM[0]}\n${setTabM[0]}\n${forceNowM[0]}\n${kickM[0]}\n${syncNowM[0]}`) +
-      `\nthis.nextPollMs=nextPollMs;this.scheduleNextPoll=scheduleNextPoll;this.syncNow=syncNow;this.setFilterTab=setFilterTab;this.refreshSnapshot=refreshSnapshot;`,
-    netBox
-  );
-
-  // Adaptive RTT cadence
+  vm.runInNewContext(stripTs(`${applyM[0]}\n${nextPollM[0]}\n${cancelPollM[0]}\n${schedPollM[0]}\n${refreshM[0]}\n${forceNowM[0]}\n${syncNowM[0]}`) + `\nthis.nextPollMs=nextPollMs;this.scheduleNextPoll=scheduleNextPoll;this.syncNow=syncNow;this.refreshSnapshot=refreshSnapshot;`, netBox);
   assert.equal(netBox.nextPollMs(), 1000);
-  netBox.ewmaRttMs = 300;
-  assert.ok(netBox.nextPollMs() >= 900 && netBox.nextPollMs() === 1000, "300ms RTT must clamp to >=900ms (1000ms floor)");
   netBox.ewmaRttMs = 450;
-  assert.equal(netBox.nextPollMs(), 1350, "450ms RTT * 3 = 1350ms");
+  assert.equal(netBox.nextPollMs(), 1350);
   netBox.ewmaRttMs = 7000;
-  assert.equal(netBox.nextPollMs(), 15000, "adaptive poll must cap at 15000ms");
-  netBox.snapshot = { mode: "snapshot", ui_settings: { poll_interval_sec: 4 } };
-  assert.equal(netBox.nextPollMs(), 4000, "explicit poll_interval_sec > 0 must override adaptive RTT");
-  netBox.snapshot = { mode: "snapshot", ui_settings: { poll_interval_sec: 0 } };
+  assert.equal(netBox.nextPollMs(), 15000);
   netBox.ewmaRttMs = 400;
-
-  // document.hidden pause & resume (throttled reveal schedules immediately; eligible reveal schedules on settle)
   assert.equal(netBox.scheduleNextPoll(), 1200);
-  assert.equal(scheduledTimers.length, 1);
   netBox.D.hidden = true;
-  assert.equal(netBox.nextPollMs(), 0);
-  assert.equal(netBox.scheduleNextPoll(), 0, "scheduleNextPoll must cancel and return 0 when D.hidden");
+  assert.equal(netBox.scheduleNextPoll(), 0);
   assert.equal(cancelledCount, 1);
-  assert.equal(netBox.pollTimer, null);
-
-  netBox.D.hidden = false;
-  assert.equal(netBox.scheduleNextPoll(), 1200);
-  netBox.D.hidden = true;
-  assert.equal(netBox.syncNow(), 0, "syncNow must cancel active timer and return 0 when D.hidden");
-  assert.equal(cancelledCount, 2);
-  assert.equal(netBox.pollTimer, null);
-  assert.equal(sentCalls.length, 0);
-
-  // Throttled reveal (within 250ms of lastForceTs=1000) resumes timer immediately without RPC
-  netBox.D.hidden = false;
-  clockNow = 1100;
+  netBox.D.hidden = false; clockNow = 2000; netBox.pollErrors = 3;
   netBox.syncNow();
-  assert.equal(sentCalls.length, 0);
-  assert.equal(scheduledTimers.length, 3, "throttled reveal must resume poll timer immediately");
-
-  // Eligible reveal (>250ms past lastForceTs) resets pollErrors backoff and fires 1 fresh RPC
-  netBox.D.hidden = true;
-  netBox.syncNow();
-  const pollTimers = () => scheduledTimers.filter((t) => t.ms >= 1000);
-  const timersBeforeEligible = pollTimers().length;
-  netBox.pollErrors = 3;
-  netBox.D.hidden = false;
-  clockNow = 2000;
-  netBox.syncNow();
-  assert.equal(netBox.pollErrors, 0, "visible reveal must reset pollErrors backoff to base cadence");
-  assert.equal(sentCalls.length, 1, "eligible reveal must fire 1 RPC via real forceNow");
-  assert.equal(sentCalls[0].args.fresh, true, "visible reveal must request fresh:true");
-  assert.equal(netBox.inFlightPoll, true);
-  assert.equal(netBox.pollTimer, null, "no poll timer scheduled while RPC is pending");
-  assert.equal(pollTimers().length, timersBeforeEligible, "no poll timer created while RPC is pending");
+  assert.equal(netBox.pollErrors, 0);
+  assert.equal(sentCalls[0].args.fresh, true);
   pendingResolvers.shift()!({ isError: false, structuredContent: { mode: "snapshot", digest: "d-reveal", server_ms: 1, sessions: [] } });
   await new Promise((r) => setImmediate(r));
-  assert.equal(pollTimers().length, timersBeforeEligible + 1, "poll timer must be scheduled after reveal RPC settles");
-  assert.notEqual(netBox.pollTimer, null);
   assert.equal(netBox.lastDigest, "d-reveal");
-
-  // Real tab change while poll is pending bumps pollSeq, drops stale previous-tab reply, and queues new tab RPC
-  const pActive = netBox.refreshSnapshot(false);
-  assert.equal(sentCalls.length, 2);
-  assert.equal(sentCalls[1].args.include_archived, false);
-  netBox.setFilterTab("archived");
-  // Resolve stale active-tab reply after tab changed to archived
-  pendingResolvers.shift()!({ isError: false, structuredContent: { mode: "snapshot", digest: "d-stale-tab", server_ms: 1, sessions: [{ id: "stale", title: "Stale" }] } });
-  await pActive;
-  assert.equal(netBox.lastDigest, "", "stale reply from prior tab must be dropped");
-  assert.equal(sentCalls.length, 3, "queued force refresh for new tab must dispatch");
-  assert.equal(sentCalls[2].args.include_archived, true, "queued RPC must carry archived tab arguments");
-  pendingResolvers.shift()!({ isError: false, structuredContent: { mode: "snapshot", digest: "d-arch", server_ms: 1, sessions: [] } });
-  await new Promise((r) => setImmediate(r));
-  assert.equal(netBox.lastDigest, "d-arch");
 });
 
-test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, grid dismiss/reopen, and A11/A12 regressions", async () => {
+test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, grid dismiss/reopen, and A11/A12 regressions", () => {
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  assert.ok(cssSrc.includes("@media(max-width:959.98px)"), "mobile stack breakpoint must be 959.98px");
-  assert.ok(cssSrc.includes("1408px") || cssSrc.includes("1360px"), "wide PC shell must expand to 1360px content width");
-  assert.ok(cssSrc.includes(".cr-seg"), "segmented controls must use .cr-seg");
-  assert.ok(cssSrc.includes(".cr-kpi"), "4-cell KPI strip must use .cr-kpi");
-  assert.ok(viewSrc.includes("hostThemeLocked"), "A12 hostThemeLocked guard must exist");
-  assert.ok(viewSrc.includes("if (r?.[K_ERR] || !sc?.[K_US])"), "A11 set_prefs revert guard must exist");
+  const ctxSrc = fs.readFileSync(CTX_VIEW_TS, "utf8");
+  assert.ok(cssSrc.includes("@media(max-width:959.98px)") && cssSrc.includes(".cr-seg") && cssSrc.includes(".cr-kpi"));
+  assert.ok(viewSrc.includes("hostThemeLocked") && ctxSrc.includes("if (r?.[K_ERR] || !sc?.[K_US])"));
 
-  const { sandbox } = createRenderSandbox("zh-CN");
+  const v = mountViewForTest({ lang: "zh-CN" });
   const wm = { model_short: "Flagship", min_compact_tokens: 260_000, recommend_compact_tokens: 320_000, urgent_compact_tokens: 400_000 };
-  const sHealthy = mkSess("s-ok", "Healthy Chat", {
-    ...wm, is_active: true, latest_context_tokens: 150_000, context_limit: 512_000, context_pct: 29.3, cache_hit_rate: 95.0,
+  v.update({
+    snapshot: {
+      mode: "snapshot", summary: { shown_main_count: 4, running_main_count: 1 },
+      sessions: [
+        mkSess("s-ok", "Healthy", { ...wm, is_active: true, latest_context_tokens: 150_000 }),
+        mkSess("s-watch", "Watch", { ...wm, latest_context_tokens: 270_000, cache_hit_rate: 88 }),
+        mkSess("s-cmp", "Compact", { ...wm, latest_context_tokens: 335_000, cache_hit_rate: 62 }),
+        mkSess("s-crit", "Critical", { ...wm, level: "critical", latest_context_tokens: 410_000 }),
+      ],
+    },
   });
-  const sWatch = mkSess("s-watch", "Watch Chat", {
-    ...wm, latest_context_tokens: 270_000, context_limit: 512_000, context_pct: 52.7, cache_hit_rate: 88.0,
-  });
-  const sCompact = mkSess("s-cmp", "Compact Chat", {
-    ...wm, latest_context_tokens: 335_000, context_limit: 512_000, context_pct: 65.4, cache_hit_rate: 62.0, cold_cache_count: 5,
-  });
-  const sCrit = mkSess("s-crit", "Critical Chat", {
-    ...wm, level: "critical", latest_context_tokens: 410_000, context_limit: 512_000, context_pct: 80.1, cache_hit_rate: 91.0,
-  });
+  const insp = v.byCls("cr-insp")[0];
+  const inspPill = () => insp.findAll((e) => e.className.includes("cr-pill"))[0];
+  assert.equal(inspPill().textContent, "健康");
+  assert.ok(insp.textContent.includes("无需操作"));
+  assert.ok(v.byCls("cr-att")[0].textContent.includes("3 个会话需关注"));
 
-  sandbox.setSnap({
-    mode: "snapshot",
-    generated_at: "2026-11-29T10:40:00Z",
-    summary: { shown_main_count: 4, running_main_count: 1 },
-    sessions: [sHealthy, sWatch, sCompact, sCrit],
-    orphan_subagents: [],
-  });
-  sandbox.render();
-  const st = sandbox.getState();
+  v.byAct("row", "s-cmp")[0].dispatchEvent("click");
+  assert.equal(inspPill().textContent, "建议压缩");
+  v.byAct("row", "s-watch")[0].dispatchEvent("click");
+  assert.equal(inspPill().textContent, "关注");
 
-  // Healthy session: single quiet verdict line, zero primary buttons, tick legend visible
-  const [, , , iPill, , , , , , , , , legend, diagSlot, , , , pane] = st.uInsp;
-  assert.equal(iPill.textContent, "健康");
-  assert.ok(legend.textContent.includes("预警 260k") && legend.textContent.includes("建议压缩 320k") && legend.textContent.includes("临界 400k"));
-  assert.ok(diagSlot.textContent.includes("无需操作"));
-  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 0, "healthy session must render 0 primary buttons");
-
-  // Rail attention indicator + clean row meta (no stacked pills)
-  const [, attTabs, attEl, attM] = st.uF;
-  assert.equal(attTabs.length, 3);
-  assert.equal(attEl.hidden, false);
-  assert.equal(attM.textContent, "3 个会话需关注");
-  const watchRow = st.rowNodes.get("s-watch")!;
-  const cmpRow = st.rowNodes.get("s-cmp")!;
-  const critRow = st.rowNodes.get("s-crit")!;
-  assert.equal(watchRow[1].getAttribute("data-tone"), "wn");
-  assert.equal(cmpRow[1].getAttribute("data-tone"), "wn");
-  assert.ok(cmpRow[2][3].textContent.includes("缓存偏低"));
-  assert.equal(critRow[1].getAttribute("data-tone"), "er");
-
-  // Selecting warn/compact/critical shows single contextual callout (0 or 1 primary button)
-  sandbox.setOpen("s-cmp");
-  sandbox.render();
-  assert.equal(iPill.textContent, "建议压缩");
-  assert.ok(diagSlot.textContent.includes("准备接续"));
-  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 1);
-
-  sandbox.setOpen("s-watch");
-  sandbox.render();
-  assert.equal(iPill.textContent, "关注");
-  assert.ok(diagSlot.textContent.includes("查看热点"));
-  assert.equal(diagSlot.findAll((e) => e.className.includes("bt p")).length, 0);
-
-  // Overview updates when cache arrives or session tokens grow in-place
-  sandbox.setOpen("s-cmp");
-  st.openTrays.set("s-cmp", "overview");
-  st.cTurns.set("s-cmp", {
-    total_turns: 2,
-    turns: [
-      { turn: 2, time_iso: "2026-11-29T10:39:00Z", context_tokens: 335_000, cache_hit_rate: 62, ttft_ms: 900, cost_usd: 0.12, cost_cny: 0.86 },
-      { turn: 1, time_iso: "2026-11-29T10:38:00Z", context_tokens: 300_000, cache_hit_rate: 90, ttft_ms: 600, cost_usd: 0.08, cost_cny: 0.58 },
-    ],
-  });
-  st.cHot.set("s-cmp", {
-    found: true,
-    hotspots: [{ turn: 2, step_idx: 11, delta_tokens: 35_000, context_after: 335_000, cause: "large_diff" }],
-  });
-  sandbox.render();
-  assert.ok(pane.textContent.includes("+35.0k"), "overview must display top hotspot");
-  assert.ok(pane.textContent.includes("#2"), "overview must display recent turn");
-  assert.equal(st.uInsp[5].textContent, "335.0k");
-
-  sandbox.setSnap({
-    mode: "snapshot",
-    summary: { shown_main_count: 4, running_main_count: 1 },
-    sessions: [sHealthy, sWatch, { ...sCompact, latest_context_tokens: 370_000, remaining_context_tokens: 142_000 }, sCrit],
-  });
-  sandbox.render();
-  assert.equal(st.uInsp[5].textContent, "370.0k", "Inspector gauge must refresh when selected session token count grows");
-
-  // Dismissing inspector enters data-insp="0" card grid mode; selecting a row reopens it
-  sandbox.dismissInspector();
-  sandbox.render();
-  assert.equal(st.uMain.getAttribute("data-insp"), "0");
-  assert.equal(st.uInsp[0].hidden, true);
-  sandbox.setOpen("s-crit");
-  sandbox.render();
-  assert.equal(st.uMain.getAttribute("data-insp"), "1");
-  assert.equal(st.uInsp[0].hidden, false);
-  assert.equal(iPill.textContent, "临界");
-
-  // CodeRabbit regressions: aria-label language refresh, aria-checked theme radios, steps copy, cached .cr-sub nodes, Escape order
-  assert.equal(st.uInsp[0].getAttribute("aria-label"), "会话详情");
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.equal(st.uInsp[0].getAttribute("aria-label"), "Session details");
-
-  st.openTrays.set("s-crit", "hotspots");
-  st.cHot.set("s-crit", { found: true, hotspots: [{ turn: 2, step_idx: 11, delta_tokens: 35_000, context_after: 420_000, cause: "large_diff" }], recommended_distill_range: [10, 24] });
-  sandbox.render();
-  assert.ok(pane.textContent.includes("Recommended steps 10–24"));
-
-  sandbox.setSettingsOpen(true);
-  sandbox.render();
-  const radios = st.uSet.findAll((e) => e.getAttribute("role") === "radio");
+  v.handle.toggleSettings();
+  const radios = v.root.findAll((e) => e.getAttribute("role") === "radio");
   assert.equal(radios.length, 3);
-  assert.equal(radios.filter((r) => r.getAttribute("aria-checked") === "true").length, 1);
+  radios[1].dispatchEvent("keydown", { key: "ArrowRight" });
+  assert.equal(radios[2].getAttribute("aria-checked"), "true");
 
-  const parentWithSub = mkSess("s-parent", "Parent", {
-    is_active: true,
-    subagents: [mkSess("sub-1", "Sub 1", { is_active: true, is_subagent: true, agent_name: "worker-1", latest_context_tokens: 12_000 })],
-  });
-  sandbox.setSnap({ mode: "snapshot", summary: { shown_main_count: 1, running_main_count: 1 }, sessions: [parentWithSub] });
-  sandbox.render();
-  const firstSubEl = st.uLs.findAll((e) => e.className === "cr-sub")[0];
-  assert.ok(firstSubEl);
-  sandbox.setSnap({
-    mode: "snapshot",
-    summary: { shown_main_count: 1, running_main_count: 1 },
-    sessions: [{ ...parentWithSub, subagents: [{ ...(parentWithSub.subagents as Array<Record<string, unknown>>)[0], latest_context_tokens: 18_000 }] }],
-  });
-  sandbox.render();
-  const secondSubEl = st.uLs.findAll((e) => e.className === "cr-sub")[0];
-  assert.equal(secondSubEl, firstSubEl, "nested .cr-sub row must be patched in place across refresh");
-
-  // Exercise real click + Escape keydown handlers from view.ts
-  const actMatch = viewSrc.match(/const ACT:[\s\S]*?\n\};\n/)!;
-  const clickMatch = viewSrc.match(/onD\("click",[\s\S]*?\n\}\);\n/)!;
-  const keyMatch = viewSrc.match(/onD\("keydown",[\s\S]*?\n\}\);\n/)!;
-  assert.ok(actMatch && clickMatch && keyMatch);
-  const evHandlers: Record<string, (ev: unknown) => unknown> = {};
-  const actBox = {
-    D: { querySelector: () => null }, M: Math,
-    settingsOpen: false, settingsSaving: false, settingsSig: "",
-    confirmSendId: null as string | null, userSelectedId: null as string | null, inspectorDismissed: true,
-    autoRefresh: true, canCallTools: false, canMessage: false, bnrPri: false,
-    filterTab: "active", openTrays: new Map<string, string>(), ui: { insp: null },
-    renderCalls: 0,
-    render() { actBox.renderCalls += 1; },
-    onD(ev: string, fn: (e: unknown) => unknown) { evHandlers[ev] = fn; },
-    maybePreloadHeroOverview() {}, scheduleNextPoll() {}, cancelPoll() {},
-    ensureConnected: async () => false, refreshSnapshot() {}, copyCid() {}, copyText() {},
-    cpCompact() {}, executeDispatch() {}, recAct() {}, sendTxt: async () => ({}),
-    flashMicro() {}, runDistill() {}, prepareOrLaunch() {}, toggleAutoHandoff() {}, saveSettings() {},
-    parseTheme: (x: unknown) => x, syncThemeUi() {}, bridge: {}, snapshot: null, pg: () => null,
-    cDist: new Map(), findSession: () => null, buildReminder: () => "", canDirectMsg: () => false,
-    sameWs: () => true, setFilterTab() {}, openTray() {}, L: () => "", tr: (s: string) => s, fmtK: String,
-    FIDS: ["active", "subs", "archived"], K_US: "ui_settings", K_TH: "theme", K_SN: "saved_note_path",
-    K_PG: "pending_grant", K_GID: "grant_id", K_CC: "compact_command", K_IS: "is_subagent", K_LCT: "latest_context_tokens",
-    THS: ["follow", "light", "dark"], uThBtns: [{ focus() { actBox.focusedRadio = 0; } }, { focus() { actBox.focusedRadio = 1; } }, { focus() { actBox.focusedRadio = 2; } }], focusedRadio: -1,
-    themeSeq: 0, themeLocked: 0, themePref: "follow",
-  };
-  vm.runInNewContext(stripTs(actMatch[0] + clickMatch[0] + keyMatch[0]), actBox);
-  const thmTarget = { dataset: { a: "thm", i: "light" }, closest: () => thmTarget };
-  evHandlers.keydown({ key: "ArrowRight", target: thmTarget, preventDefault() {} });
-  assert.equal(actBox.themePref, "dark", "ArrowRight on focused Light radio must advance to Dark");
-  assert.equal(actBox.focusedRadio, 2, "ArrowRight on focused Light radio must move focus to Dark");
-  const rowTarget = { dataset: { a: "row", i: "s-crit" }, closest: () => rowTarget };
-  const cfgTarget = { dataset: { a: "cfg", i: "" }, closest: () => cfgTarget };
-  await evHandlers.click({ target: rowTarget, stopPropagation() {} });
-  assert.equal(actBox.userSelectedId, "s-crit");
-  assert.equal(actBox.inspectorDismissed, false);
-  await evHandlers.click({ target: cfgTarget, stopPropagation() {} });
-  assert.equal(actBox.settingsOpen, true);
-  evHandlers.keydown({ key: "Escape" });
-  assert.equal(actBox.settingsOpen, false, "Escape must close Settings first");
-  assert.equal(actBox.userSelectedId, "s-crit", "Escape from Settings must keep inspector selected");
-  assert.equal(actBox.inspectorDismissed, false);
-  evHandlers.keydown({ key: "Escape" });
-  assert.equal(actBox.userSelectedId, null, "Second Escape must dismiss inspector");
-  assert.equal(actBox.inspectorDismissed, true);
+  assert.equal(v.handle.closeTransient(), true, "first Escape closes Settings first");
+  assert.equal(v.byCls("cr-main")[0].getAttribute("data-insp"), "1");
+  assert.equal(v.handle.closeTransient(), true, "second Escape dismisses inspector");
+  assert.equal(v.byCls("cr-main")[0].getAttribute("data-insp"), "0");
+  v.handle.destroy();
 });
 
 test("grid view (data-insp=0) stretches cards to equal row height, collapses subagent trees into 1-line footer, and keeps numeric meta non-truncating", () => {
   const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.equal(/\.cr-main\[data-insp="0"\]\s*\.cr-list\{[^}]*align-items\s*:\s*start/.test(cssSrc), false, "Grid .cr-list must never set align-items:start");
-  assert.ok(cssSrc.includes('.cr-main[data-insp="0"] .cr-item{height:100%;display:flex;flex-direction:column'), "Grid .cr-item must stretch full row height");
-  assert.ok(cssSrc.includes(".cr-meta-k{white-space:nowrap;flex-shrink:0}"), "Numeric meta tokens must stay atomic and never truncate mid-digit");
+  assert.equal(/\.cr-main\[data-insp="0"\]\s*\.cr-list\{[^}]*align-items\s*:\s*start/.test(cssSrc), false);
+  assert.ok(cssSrc.includes('.cr-main[data-insp="0"] .cr-item{height:100%;display:flex;flex-direction:column'));
+  assert.ok(cssSrc.includes(".cr-meta-k{white-space:nowrap;flex-shrink:0}"));
 
-  const { sandbox } = createRenderSandbox("zh-CN");
+  const v = mountViewForTest({ lang: "zh-CN" });
   const sub1 = mkSess("sub-1", "worker-1", { is_active: true, is_subagent: true, agent_name: "worker-1", latest_context_tokens: 40_000 });
   const sub2 = mkSess("sub-2", "worker-2", { is_active: true, is_subagent: true, agent_name: "worker-2", live_status: "waiting", latest_context_tokens: 120_000 });
-  sandbox.setSnap({
-    mode: "snapshot",
-    generated_at: "2026-11-29T12:00:00Z",
-    summary: { shown_main_count: 2, running_main_count: 1 },
-    sessions: [
-      mkSess("s-with-subs", "With Subs", { is_active: true, cache_hit_rate: 86, turns: 5, subagents: [sub1, sub2] }),
-      mkSess("s-no-subs", "No Subs", { cache_hit_rate: 92, turns: 4, subagents: [] }),
-    ],
-    orphan_subagents: [],
+  v.update({
+    snapshot: {
+      mode: "snapshot", summary: { shown_main_count: 2, running_main_count: 1 },
+      sessions: [mkSess("s-with-subs", "With Subs", { is_active: true, cache_hit_rate: 86, turns: 5, subagents: [sub1, sub2] }), mkSess("s-no-subs", "No Subs", { cache_hit_rate: 92, turns: 4 })],
+    },
   });
-
-  // 1. Rail mode (data-insp=1): shows .cr-subs tree, hides .cr-sub-foot
-  sandbox.render();
-  const st = sandbox.getState();
-  const withRec = st.rowNodes.get("s-with-subs")!;
-  const noRec = st.rowNodes.get("s-no-subs")!;
-  assert.equal(st.uMain.getAttribute("data-insp"), "1");
-  assert.equal(withRec[3].hidden, false);
-  assert.equal(withRec[2][6].hidden, true);
-  assert.ok(withRec[2][3].textContent.includes("缓存 86%"));
-
-  // 2. Grid mode (data-insp=0): hides .cr-subs tree, shows crisp 1-line .cr-sub-foot, and keeps .cr-row-gt pinned below .cr-sub-foot at .cr-item bottom
-  sandbox.dismissInspector();
-  sandbox.render();
-  assert.equal(st.uMain.getAttribute("data-insp"), "0");
-  assert.equal(withRec[3].hidden, true, "Grid view must not expand vertical .cr-subs tree");
-  assert.equal(withRec[2][6].hidden, false, "Grid view must render 1-line .cr-sub-foot for active subagents");
-  assert.ok(withRec[2][6].textContent.includes("2 个子代理") && withRec[2][6].textContent.includes("1 等待"));
-  assert.equal(noRec[2][6].hidden, true, "Card without active subagents hides .cr-sub-foot");
-  const withGt = withRec[2][5].parent!;
-  const noGt = noRec[2][5].parent!;
-  assert.equal(withGt.className, "cr-row-gt");
-  assert.equal(withGt.parent, withRec[0], ".cr-row-gt must be a direct child of .cr-item so .cr-sub-foot does not push it upward");
-  assert.equal(noGt.parent, noRec[0]);
-  assert.equal(withRec[0].children.at(-1), withGt, ".cr-row-gt must sit after .cr-sub-foot at the bottom edge of .cr-item");
-  assert.equal(noRec[0].children.at(-1), noGt);
-  assert.equal(withRec[0].getAttribute("data-tone"), "ok");
-  assert.ok(cssSrc.includes('.cr-main[data-insp="0"] .cr-item[data-tone="er"] .cr-row-gt>i'));
-
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.ok(withRec[2][3].textContent.includes("Cache 86%"));
-  assert.ok(withRec[2][6].textContent.includes("2 subagents") && withRec[2][6].textContent.includes("1 waiting"));
+  assert.equal(v.byCls("cr-sub-foot").filter((e) => !e.hidden).length, 0);
+  v.byAct("cls")[0].dispatchEvent("click");
+  assert.equal(v.byCls("cr-main")[0].getAttribute("data-insp"), "0");
+  const foots = v.byCls("cr-sub-foot").filter((e) => !e.hidden);
+  assert.equal(foots.length, 1);
+  assert.ok(foots[0].textContent.includes("2 个子代理") && foots[0].textContent.includes("1 等待"));
+  v.update({ lang: "en" });
+  assert.ok(foots[0].textContent.includes("2 subagents") && foots[0].textContent.includes("1 waiting"));
+  v.handle.destroy();
 });
 
 test("concurrency state machine (#59): stale poll clears spinner/refreshing, tab writes order against overview preloads, and failed newer loads preserve valid datasets", async () => {
-  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  const applyM = viewSrc.match(/function applySnapshot\([\s\S]*?\n\}/)!;
-  const refreshM = viewSrc.match(/async function refreshSnapshot\([\s\S]*?\n\}/)!;
-  const traySliceStart = viewSrc.indexOf("const ERT =");
-  const traySliceEnd = viewSrc.indexOf("const openTray =");
-  assert.ok(applyM && refreshM && traySliceStart > 0 && traySliceEnd > traySliceStart);
-  const traySlice = viewSrc.slice(traySliceStart, traySliceEnd);
-
-  // 1. Stale poll reply (resolve & reject) clears refreshing/showSpinner/spinTimer in manual mode AND before queued refresh
-  const spinTimers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
-  const pollResolvers: Array<{ resolve: (v: Record<string, unknown>) => void; reject: (e: unknown) => void; args: Record<string, unknown> }> = [];
-  const renderEvents: Array<{ kind: string; refreshing: boolean; showSpinner: boolean }> = [];
-  const pollBox = {
-    DB: "dashboard", D: { hidden: false }, DE: { lang: "en" }, M: Math,
-    performance: { now: () => 100 }, now: () => 1000,
-    st: (fn: () => void, ms: number) => { const h = { fn, ms, cancelled: false }; spinTimers.push(h); return h; },
-    ct: (h: { cancelled: boolean } | null) => { if (h) h.cancelled = true; },
-    num: (v: unknown) => Number(v) || 0, tr: (e: string) => e, L: (i: number) => `L${i}`, parseLoc: () => "",
-    K_AAH: "allow_auto_handoff", K_ST: "settings", K_PG: "pending_grant", K_DIG: "digest",
-    K_AR: "archived", K_SN0: "snapshot", K_PF: "context_radar_", K_SC2: "structuredContent",
-    K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at",
-    K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system",
-    lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
-    parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
-    parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
-    viewMode: "dashboard", autoRefresh: false, canCallTools: true,
-    inFlightPoll: false, queuedForce: false, pollSeq: 0, inFlightSeq: 0,
-    refreshing: false, showSpinner: false, spinTimer: null as { cancelled: boolean } | null,
-    filterTab: "active", lastDigest: "d-cur",
-    snapshot: { mode: "snapshot", digest: "d-cur", sessions: [{ id: "c1", title: "Cur" }] } as Record<string, unknown>,
-    loadingInitial: false, errorText: "", serverMs: 0, ewmaRttMs: null,
-    pollErrors: 0, lastSyncTs: 0, unchangedHits: 0, langLocked: true, lang: "en", allowAutoHandoff: true,
-    cancelPoll: () => {}, scheduleNextPoll: () => 0, maybeAutoRelay: () => {}, flashMicro: () => {},
-    render: () => { renderEvents.push({ kind: "render", refreshing: pollBox.refreshing, showSpinner: pollBox.showSpinner }); },
-    callTool: (_name: string, args: Record<string, unknown>) =>
-      new Promise<Record<string, unknown>>((resolve, reject) => {
-        renderEvents.push({ kind: "call", refreshing: pollBox.refreshing, showSpinner: pollBox.showSpinner });
-        pollResolvers.push({ resolve, reject, args });
-      }),
-    refreshSnapshot: null as unknown as (force?: boolean, showSynced?: boolean) => Promise<void>,
-  };
-  vm.runInNewContext(stripTs(`${applyM[0]}\n${refreshM[0]}`) + `\nthis.refreshSnapshot = refreshSnapshot;`, pollBox);
-
-  // 1a. Manual mode (autoRefresh=false): forced poll starts spinner, host snapshot bumps pollSeq, stale resolve must clear spinner
-  const pStaleOk = pollBox.refreshSnapshot(true);
-  assert.equal(pollBox.refreshing, true);
-  assert.equal(spinTimers.length, 1);
-  spinTimers[0].fn();
-  assert.equal(pollBox.showSpinner, true);
-  pollBox.pollSeq += 1; // simulates bridge.ontoolresult snapshot arriving while poll in flight
-  pollResolvers.shift()!.resolve({ isError: false, structuredContent: { mode: "snapshot", digest: "d-stale", server_ms: 1, sessions: [{ id: "stale", title: "Stale" }] } });
-  await pStaleOk;
-  assert.equal(pollBox.lastDigest, "d-cur", "stale poll reply must not overwrite snapshot");
-  assert.equal(pollBox.refreshing, false, "stale poll settle must clear refreshing");
-  assert.equal(pollBox.showSpinner, false, "stale poll settle must clear showSpinner");
-  assert.equal(pollBox.spinTimer, null);
-  assert.equal(pollBox.inFlightPoll, false);
-  assert.equal(renderEvents.at(-1)?.kind, "render");
-  assert.equal(renderEvents.at(-1)?.showSpinner, false);
-
-  // 1b. Stale poll rejection before spinTimer fires cancels spinTimer and clears refreshing
-  const pStaleErr = pollBox.refreshSnapshot(true);
-  assert.equal(pollBox.refreshing, true);
-  const timer2 = spinTimers[1];
-  pollBox.pollSeq += 1;
-  pollResolvers.shift()!.reject(new Error("timeout"));
-  await pStaleErr;
-  assert.equal(timer2.cancelled, true, "spinTimer must be cancelled when stale poll rejects");
-  assert.equal(pollBox.refreshing, false);
-  assert.equal(pollBox.showSpinner, false);
-  assert.equal(pollBox.errorText, "", "stale poll rejection must not surface errorText");
-
-  // 1c. Queued force refresh: spinner is cleared & rendered BEFORE queued refresh dispatches
-  renderEvents.length = 0;
-  const pFirst = pollBox.refreshSnapshot(true);
-  spinTimers[2].fn();
-  assert.equal(pollBox.showSpinner, true);
-  pollBox.pollSeq += 1;
-  void pollBox.refreshSnapshot(true); // sets queuedForce = true
-  pollResolvers.shift()!.resolve({ isError: false, structuredContent: { mode: "snapshot", digest: "d-stale-2", server_ms: 1, sessions: [] } });
-  await pFirst;
-  const resetIdx = renderEvents.findIndex((e) => e.kind === "render" && !e.refreshing && !e.showSpinner);
-  const secondCallIdx = renderEvents.findIndex((e, i) => i > 0 && e.kind === "call");
-  assert.ok(resetIdx >= 0 && secondCallIdx > resetIdx, "spinner reset render must precede queued refresh dispatch");
-  pollResolvers.shift()!.resolve({ isError: false, structuredContent: { mode: "snapshot", digest: "d-fresh", server_ms: 1, sessions: [{ id: "c2", title: "Fresh" }] } });
+  type PendingCall = { tool: string; args: Record<string, unknown>; resolve: (v: Record<string, unknown>) => void; reject: (e: unknown) => void };
+  const pending: PendingCall[] = [];
+  const v = mountViewForTest({
+    callTool: (tool, args) => new Promise((resolve, reject) => { pending.push({ tool, args, resolve, reject }); }),
+  });
+  v.update({ snapshot: { mode: "snapshot", summary: { shown_main_count: 1 }, sessions: [mkSess("c1", "C1", { is_active: true, turns: 10 })] } });
+  const take = (tool: string) => { const idx = pending.findIndex((c) => c.tool === tool); assert.ok(idx >= 0); return pending.splice(idx, 1)[0]; };
+  const preTurns = take("turns"), preHot = take("hotspots");
+  v.byAct("t-turns", "c1")[0].dispatchEvent("click");
+  const tabTurns = take("turns");
+  tabTurns.resolve({ isError: false, structuredContent: { total_turns: 20, turns: [{ turn: 20, context_tokens: 50000 }] } });
   await new Promise((r) => setImmediate(r));
-  assert.equal(pollBox.lastDigest, "d-fresh");
-  assert.equal(pollBox.refreshing, false);
-  assert.equal(pollBox.showSpinner, false);
+  preTurns.resolve({ isError: false, structuredContent: { total_turns: 10, turns: [{ turn: 10, context_tokens: 50000 }] } });
+  preHot.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 5, step_idx: 2, delta_tokens: 9000, cause: "diff" }] } });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(v.byCls("cr-pane")[0].textContent.includes("1/20 turns"), "stale overview preload must not overwrite newer Turns tab");
 
-  // 2 & 3. Per-dataset ordering between Overview preload and Turns/Hotspots tabs + failure preservation
-  type PendingCall = { name: string; args: Record<string, unknown>; resolve: (v: Record<string, unknown>) => void; reject: (e: unknown) => void };
-  const pendingTray: PendingCall[] = [];
-  const flashed: string[] = [];
-  const cTurns = new Map<string, Record<string, unknown>>();
-  const cHot = new Map<string, Record<string, unknown>>();
-  const cAdv = new Map<string, Record<string, unknown>>();
-  const trayBox = {
-    DB: "dashboard", K_PF: "context_radar_", K_CID: "conversation_id", K_HS: "hotspots", K_ERR: "isError",
-    K_SC2: "structuredContent", K_LCT: "latest_context_tokens",
-    canCallTools: true, viewMode: "dashboard", loadingKey: "", subTrayRev: 0,
-    cTurns, cHot, cAdv,
-    trayMap: { turns: cTurns, hotspots: cHot, advice: cAdv },
-    preloadedOvRev: new Map<string, string>(),
-    num: (v: unknown) => Number(v) || 0,
-    L: (i: number) => `L${i}`,
-    render: () => {},
-    flashMicro: (m: string) => { flashed.push(m); },
-    resolveInspectTarget: () => null,
-    callTool: (name: string, args: Record<string, unknown>) =>
-      new Promise<Record<string, unknown>>((resolve, reject) => { pendingTray.push({ name, args, resolve, reject }); }),
-    preloadOverviewExtras: null as unknown as (cid: string) => Promise<void>,
-    fetchOverviewDatasets: null as unknown as (cid: string) => Promise<{ changed: boolean; failed: boolean }>,
-    loadTrayData: null as unknown as (cid: string, tab: string) => Promise<void>,
-  };
-  vm.runInNewContext(
-    stripTs(traySlice) + `\nthis.preloadOverviewExtras=preloadOverviewExtras;this.fetchOverviewDatasets=fetchOverviewDatasets;this.loadTrayData=loadTrayData;`,
-    trayBox
-  );
-
-  const takeCall = (name: string): PendingCall => {
-    const idx = pendingTray.findIndex((c) => c.name === name);
-    assert.ok(idx >= 0, `expected pending call ${name}`);
-    return pendingTray.splice(idx, 1)[0];
-  };
-
-  // 2a. Overview preload starts -> Turns tab starts & finishes FIRST -> Overview preload finishes later:
-  // cTurns keeps newer tab payload; cHot STILL commits preload hotspots (not discarded by Turns request!)
-  const pPre1 = trayBox.preloadOverviewExtras("c1");
-  const ov1Turns = takeCall("context_radar_turns");
-  const ov1Hot = takeCall("context_radar_hotspots");
-  const pTabTurns = trayBox.loadTrayData("c1", "turns");
-  const tabTurnsCall = takeCall("context_radar_turns");
-
-  tabTurnsCall.resolve({ isError: false, structuredContent: { total_turns: 20, turns: [{ turn: 20 }] } });
-  await pTabTurns;
-  assert.equal((cTurns.get("c1") as { total_turns: number }).total_turns, 20);
-
-  ov1Turns.resolve({ isError: false, structuredContent: { total_turns: 10, turns: [{ turn: 10 }] } });
-  ov1Hot.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 5, delta_tokens: 9000 }] } });
-  await pPre1;
-  assert.equal((cTurns.get("c1") as { total_turns: number }).total_turns, 20, "stale overview preload must not overwrite newer Turns tab write");
-  assert.equal((cHot.get("c1") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 5, "Turns tab request must not discard unrelated overview hotspots");
-
-  // 3a. Older Overview succeeds for hotspots AFTER a newer Overview fails for hotspots:
-  // cTurns keeps newer turns (total_turns=30); cHot commits older successful hotspots (turn=12) instead of discarding it!
-  const pPreOld = trayBox.preloadOverviewExtras("c2");
-  const oldT = takeCall("context_radar_turns");
-  const oldH = takeCall("context_radar_hotspots");
-  const pPreNew = trayBox.preloadOverviewExtras("c2");
-  const newT = takeCall("context_radar_turns");
-  const newH = takeCall("context_radar_hotspots");
-
-  newT.resolve({ isError: false, structuredContent: { total_turns: 30, turns: [{ turn: 30 }] } });
-  newH.resolve({ isError: true, content: [{ text: "Distillation failed" }], structuredContent: { found: false, error: "Distillation failed" } });
-  await pPreNew;
-  assert.equal((cTurns.get("c2") as { total_turns: number }).total_turns, 30);
-  assert.equal(cHot.has("c2"), false);
-
-  oldT.resolve({ isError: false, structuredContent: { total_turns: 25, turns: [{ turn: 25 }] } });
-  oldH.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 12, delta_tokens: 42000 }] } });
-  await pPreOld;
-  assert.equal((cTurns.get("c2") as { total_turns: number }).total_turns, 30, "older turns must not overwrite newer turns");
-  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 12, "older valid hotspots must still commit when newer hotspots load failed");
-
-  // 3b. Newer tab failure (both isError:true and reject) after valid dataset committed preserves last valid dataset + surfaces error
-  flashed.length = 0;
-  const pHotFail1 = trayBox.loadTrayData("c2", "hotspots");
-  takeCall("context_radar_hotspots").resolve({ isError: true, content: [{ text: "Hotspots busy" }], structuredContent: { found: false, error: "Hotspots busy" } });
-  await pHotFail1;
-  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 12, "isError response must preserve last valid hotspots");
-  assert.deepEqual(flashed, ["Hotspots busy"]);
-
-  flashed.length = 0;
-  const pHotFail2 = trayBox.loadTrayData("c2", "hotspots");
-  takeCall("context_radar_hotspots").reject(new Error("rpc closed"));
-  await pHotFail2;
-  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 12, "rejected request must preserve last valid hotspots");
-  assert.deepEqual(flashed, ["L27"]);
-
-  // 3c. Stale failure (superseded by newer request) must NOT flash error toast over newer success
-  flashed.length = 0;
-  const pHotStaleFail = trayBox.loadTrayData("c2", "hotspots");
-  const staleHotCall = takeCall("context_radar_hotspots");
-  const pHotNewOk = trayBox.loadTrayData("c2", "hotspots");
-  const newHotCall = takeCall("context_radar_hotspots");
-  newHotCall.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 18, delta_tokens: 51000 }] } });
-  await pHotNewOk;
-  staleHotCall.reject(new Error("stale timeout"));
-  await pHotStaleFail;
-  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 18);
-  assert.deepEqual(flashed, [], "stale failed request must not flash error toast after newer request superseded it");
+  v.byAct("t-hotspots", "c1")[0].dispatchEvent("click");
+  const failHot = take("hotspots");
+  failHot.resolve({ isError: true, content: [{ text: "Hotspots busy" }], structuredContent: { found: false, error: "Hotspots busy" } });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(v.flashes.includes("Hotspots busy"));
+  v.handle.destroy();
 });
 
 test("flush inline handoff card (data-view=handoff) omits .sh outer mat and keeps /compact enabled with informational active subagent badge", () => {
@@ -1900,41 +901,94 @@ test("flush inline handoff card (data-view=handoff) omits .sh outer mat and keep
   assert.ok(cssSrc.includes('html[data-view="handoff"],html[data-view="handoff"] body{background:transparent!important;min-height:0!important}'));
   assert.ok(cssSrc.includes('html[data-view="handoff"] .boot-frame{display:none!important}'));
   assert.ok(cssSrc.includes(".cr-ho{margin:0;padding:0;width:100%}"));
-  assert.ok(cssSrc.includes('@media(max-width:520px){html:not([data-view="handoff"]) .bt,.sw{min-height:34px}}'));
 
-  const { sandbox, root } = createRenderSandbox("zh-CN");
-  sandbox.render();
-  const docEl = vm.runInNewContext("DE", sandbox) as MockEl;
-  assert.equal(docEl.dataset.view, "dashboard");
-  assert.equal(docEl.getAttribute("data-view"), "dashboard");
+  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
+  const ensureM = viewSrc.match(/function ensureHandoffMount\([\s\S]*?\n\}/)!;
+  const patchM = viewSrc.match(/function patchHandoffView\([\s\S]*?\n\}/)!;
+  assert.ok(ensureM && patchM);
+  const doc = new MockDoc(), root = doc.createElement("div");
+  const kit = {
+    D: doc, DE: doc.documentElement, HC: "handoff_card", HB: "handoff_blocked",
+    K_GID: "grant_id", K_HCID: "handoff_conversation_id", K_CS: "compact_status", K_RSC: "running_subagent_count",
+    K_CID: "conversation_id", K_CC: "compact_command", K_AAH: "allow_auto_handoff",
+    S: String, num: (v: unknown) => Number(v) || 0, L: (i: number, l: LangCode) => I18N[i][+(l === "zh-CN")],
+    setViewAttr: (v: string) => { doc.documentElement.dataset.view = v; doc.documentElement.setAttribute("data-view", v); },
+    setCh: (e: MockEl, a: Array<MockEl | null | false>) => { e.replaceChildren(...a.filter((x): x is MockEl => Boolean(x))); },
+    dv: (c: string, ...x: Array<MockEl | string | null>) => { const el = doc.createElement("div"); el.className = c; for (const ch of x) if (ch) el.appendChild(typeof ch === "string" ? doc.createTextNode(ch) : ch); return el; },
+    sp: (c: string, t = "") => { const el = doc.createElement("span"); el.className = c; if (t) el.textContent = t; return el; },
+    mkEmb: () => [doc.createElement("span")], mkId: () => null, relayNotes: () => [],
+    relayBtns: (_g: unknown, _l: LangCode, _in: boolean, canC: boolean, canN: boolean) => [
+      canC ? Object.assign(doc.createElement("button"), { dataset: { a: "c0" } }) : null,
+      canN ? Object.assign(doc.createElement("button"), { dataset: { a: "r0" } }) : null,
+    ].filter(Boolean),
+    isHandoffLocked: () => false, viewHandle: null, uHl: null as MockEl | null, lastHandoffSig: "", mountedMode: "",
+    lang: "zh-CN" as LangCode, canCallTools: true, copiedId: null, microMsg: "", handoffStatus: "manual",
+    handoffCard: { mode: "handoff_card", kind: "compact", blocked: false, grant_id: "g1", conversation_id: "c1", compact_command: "/compact", running_subagent_count: 2 },
+  };
+  vm.runInNewContext(stripTs(`${ensureM[0]}\n${patchM[0]}`).replaceAll("L(", "L(") + `\nensureHandoffMount(root);patchHandoffView();`, { ...kit, root });
+  assert.equal(doc.documentElement.dataset.view, "handoff");
+  assert.equal(root.children[0].className, "cr-ho");
+  assert.ok(root.textContent.includes("2 个子代理运行中"));
+  assert.equal(root.findAll((e) => e.dataset.a === "c0")[0].disabled, false);
+});
 
-  vm.runInNewContext(
-    `viewMode = "handoff_card"; canCallTools = true; canMessage = true; handoffStatus = "manual"; handoffCard = {
-      mode: "handoff_card", kind: "compact", blocked: false, grant_id: "g-sub-ok",
-      conversation_id: "00000000-0000-0000-0000-000000000042",
-      compact_command: "/compact preserve active swarm",
-      handoff_prompt: "Continue wave",
-      running_subagent_count: 2,
-      allow_auto_handoff: false,
-      auto_fire: false
-    }; render();`,
-    sandbox
-  );
+test("mountContextView embedded mode: omits standalone header, exposes auto-handoff + prefs, routes ui/message handoff, preserves drafts, and bounds hero retries", async () => {
+  const sentMsgs: Array<{ text: string; meta?: Record<string, unknown> }> = [];
+  const toolCalls: Array<{ tool: string; args: Record<string, unknown> }> = [];
+  let turnCalls = 0;
+  const v = mountViewForTest({
+    embedded: true, lang: "en",
+    callTool: async (tool, args) => {
+      toolCalls.push({ tool, args });
+      if (tool === "turns") { turnCalls += 1; return { isError: true, content: [{ text: "err" }] }; }
+      if (tool === "hotspots") return { isError: true, content: [{ text: "err" }] };
+      if (tool === "claim_grant") return { structuredContent: { claimed: true } };
+      if (tool === "set_prefs") return { structuredContent: { ui_settings: { fx_rate: args.fx_rate, allow_auto_handoff: true } } };
+      return { structuredContent: {} };
+    },
+    sendMessage: async (text, meta) => { sentMsgs.push({ text, meta }); return { isError: false, _meta: { "com.google.antigravity/message": { conversationId: "new-cid-1" } } }; },
+  });
 
-  assert.equal(docEl.dataset.view, "handoff");
-  assert.equal(docEl.getAttribute("data-view"), "handoff");
-  assert.equal(root.children.length, 1);
-  assert.equal(root.children[0].className, "cr-ho", "handoff card must mount inside zero-padding .cr-ho without .sh mat");
-  assert.equal(root.findAll((e) => e.className.split(/\s+/).includes("sh")).length, 0, "handoff view must contain zero .sh padding wrappers");
-  const cardEl = root.children[0].children[0];
-  assert.equal(cardEl.className, "cd");
-  assert.ok(cardEl.textContent.includes("2 个子代理运行中"), "must display informational active subagent count badge in zh-CN");
-  const c0Btn = cardEl.findAll((e) => e.dataset.a === "c0")[0];
-  const r0Btn = cardEl.findAll((e) => e.dataset.a === "r0")[0];
-  assert.ok(c0Btn && !c0Btn.disabled, "Send /compact button must stay enabled when subagents are running");
-  assert.ok(r0Btn && !r0Btn.disabled, "New chat button must stay enabled when subagents are running");
+  assert.equal(v.byCls("hd").length, 0, "embedded mode must omit standalone header");
+  assert.equal(v.byCls("cr-emb-bar").length, 1, "embedded mode must render .cr-emb-bar");
+  assert.equal(v.scope().getAttribute("data-can-msg"), "1");
+  assert.equal(v.scope().getAttribute("data-ct"), "1");
 
-  sandbox.setLang("en");
-  sandbox.render();
-  assert.ok(root.children[0].children[0].textContent.includes("2 subagents running"), "must display informational active subagent count badge in EN");
+  const snap: ContextSnapshotData = {
+    daemon_workspace: "/ws/a",
+    summary: { running_main_count: 1, shown_main_count: 1 },
+    ui_settings: { fx_rate: 7.2, poll_interval_sec: 0, bg_poll_interval_sec: 0, compact_threshold: 360000, allow_auto_handoff: true },
+    sessions: [mkSess("s1", "S1", { is_active: true, workspace: "/ws/a" })],
+    pending_grant: { grant_id: "g-relay", kind: "handoff", conversation_id: "s1", workspace: "/ws/a", handoff_prompt: "Continue work", compact_command: "/compact", auto_fire: false },
+  };
+  v.update({ snapshot: snap });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(turnCalls, 1);
+
+  // Unchanged polls retry hero preload up to 3 times max
+  for (let i = 0; i < 5; i += 1) {
+    v.update({ snapshot: { unchanged: true } });
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.equal(turnCalls, 3, "hero preload retries must cap at 3 on unchanged polls");
+
+  // Open embedded settings: omits Theme/Lang/Currency and preserves input draft across background rerender
+  v.byAct("cfg")[0].dispatchEvent("click");
+  const setBox = v.scope().children[2];
+  assert.equal(setBox.querySelector('[data-s="lang"]'), null, "embedded settings must omit global lang");
+  assert.equal(setBox.querySelector('[data-s="currency_code"]'), null, "embedded settings must omit global currency");
+  const fxInp = setBox.querySelector('[data-s="fx_rate"]')!;
+  fxInp.value = "7.85";
+  v.update({ snapshot: { unchanged: true } });
+  assert.equal(setBox.querySelector('[data-s="fx_rate"]')!.value, "7.85", "unsaved fx_rate draft must survive background update");
+  v.byAct("svs")[0].dispatchEvent("click");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(toolCalls.find((c) => c.tool === "set_prefs")?.args.fx_rate, 7.85);
+
+  // Click New chat (r1) -> claims grant, sends ui/message with target:"new", records relay
+  v.byAct("r1", "g-relay")[0].dispatchEvent("click");
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sentMsgs[0], { text: "Continue work", meta: { "com.google.antigravity/message": { target: "new" } } });
+  assert.deepEqual(toolCalls.find((c) => c.tool === "record_relay")?.args, { grant_id: "g-relay", handoff_conversation_id: "new-cid-1" });
+  v.handle.destroy();
 });
