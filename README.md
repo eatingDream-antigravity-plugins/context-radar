@@ -45,7 +45,7 @@ Context Radar shows token use, cache hits, and cost for every Antigravity sessio
 curl -fsSL https://raw.githubusercontent.com/eatingDream-antigravity-plugins/context-radar/main/scripts/install.sh | sh
 ```
 
-<sub>Verifies the release archive SHA-256 automatically · Refreshes MCP servers automatically inside Antigravity (use `--reload` outside or `--no-reload` to skip) · Supports macOS (Apple Silicon & Intel) and Linux `x86_64` · Pin a tag with `CONTEXT_RADAR_VERSION=vX.Y.Z` · Remove cleanly anytime with `... | sh -s -- --uninstall`.</sub>
+<sub>Refreshes MCP servers automatically inside Antigravity (use `--reload` outside or `--no-reload` to skip) · Supports macOS (Apple Silicon & Intel) and Linux `x86_64` · Pin a tag with `CONTEXT_RADAR_VERSION=vX.Y.Z` · Remove cleanly anytime with `... | sh -s -- --uninstall`.</sub>
 
 Reload Antigravity, open **Context Radar** in the side pane, or ask your agent:
 

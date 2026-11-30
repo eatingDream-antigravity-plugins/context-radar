@@ -112,25 +112,6 @@ resolve_tag() {
   printf '%s\n' "$tag"
 }
 
-verify_sha256() {
-  archive_path="$1"
-  checksum_path="$2"
-  expected=$(awk '{print $1; exit}' "$checksum_path")
-  [ -n "$expected" ] || die "empty checksum file: $checksum_path"
-
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$archive_path" | awk '{print $1}')
-  elif command -v shasum >/dev/null 2>&1; then
-    actual=$(shasum -a 256 "$archive_path" | awk '{print $1}')
-  else
-    die "neither sha256sum nor shasum is available to verify checksum"
-  fi
-
-  if [ "$actual" != "$expected" ]; then
-    die "SHA-256 mismatch! expected=${expected} actual=${actual}"
-  fi
-}
-
 uninstall_plugin() {
   case "$INSTALL_DIR" in
     ""|"/"|"$HOME"|"$HOME/")
@@ -217,11 +198,6 @@ main() {
   printf 'Installing %s %s (%s)...\n' "$PLUGIN_NAME" "$tag" "$target"
   curl -fsSL -o "${tmp_dir}/${archive}" "${base_url}/${archive}" \
     || die "failed to download ${base_url}/${archive}"
-  curl -fsSL -o "${tmp_dir}/${archive}.sha256" "${base_url}/${archive}.sha256" \
-    || die "failed to download ${base_url}/${archive}.sha256"
-
-  verify_sha256 "${tmp_dir}/${archive}" "${tmp_dir}/${archive}.sha256"
-  printf 'SHA-256 verified.\n'
 
   stage_dir="${tmp_dir}/stage"
   mkdir -p "$stage_dir"
