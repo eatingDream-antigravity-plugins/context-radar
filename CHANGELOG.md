@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.8](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.7...v1.7.8) (2026-11-30)
+
+
+### Bug Fixes
+
+* remove release checksum verification and sync agy-mcp-kit v0.4.8 ([#69](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/69)) ([7fb1b4d](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/7fb1b4d7b77b75b9c857c3450e95f8f6c8d20447))
+
 ## [1.7.7](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.6...v1.7.7) (2026-11-30)
 
 
