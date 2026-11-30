@@ -8,7 +8,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node pack.ts",
-    "test": "node --test panel.test.ts"
+    "test": "node --test panel.test.ts test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

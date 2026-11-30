@@ -223,7 +223,7 @@ main() {
   if [ -f "${stage_dir}/docs/ai-guide.md" ]; then
     install_file "${stage_dir}/docs/ai-guide.md" "${INSTALL_DIR}/docs/ai-guide.md" 0644
   fi
-  for f in plugin.json mcp_config.json hooks.json LICENSE README.md llms.txt settings.example.json settings.schema.json; do
+  for f in plugin.json mcp_config.json hooks.json LICENSE README.md README.zh-CN.md llms.txt settings.example.json settings.schema.json; do
     if [ -f "${stage_dir}/${f}" ]; then
       install_file "${stage_dir}/${f}" "${INSTALL_DIR}/${f}" 0644
     fi

@@ -878,12 +878,15 @@ test("concurrency state machine (#59): stale poll clears spinner/refreshing, tab
   });
   v.update({ snapshot: { mode: "snapshot", summary: { shown_main_count: 1 }, sessions: [mkSess("c1", "C1", { is_active: true, turns: 10 })] } });
   const take = (tool: string) => { const idx = pending.findIndex((c) => c.tool === tool); assert.ok(idx >= 0); return pending.splice(idx, 1)[0]; };
-  const preTurns = take("turns"), preHot = take("hotspots");
+  const preTurns = take("turns");
+  assert.equal(pending.some((c) => c.tool === "hotspots"), false, "hotspots must wait until turns settles");
   v.byAct("t-turns", "c1")[0].dispatchEvent("click");
   const tabTurns = take("turns");
   tabTurns.resolve({ isError: false, structuredContent: { total_turns: 20, turns: [{ turn: 20, context_tokens: 50000 }] } });
   await new Promise((r) => setImmediate(r));
   preTurns.resolve({ isError: false, structuredContent: { total_turns: 10, turns: [{ turn: 10, context_tokens: 50000 }] } });
+  await new Promise((r) => setImmediate(r));
+  const preHot = take("hotspots");
   preHot.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 5, step_idx: 2, delta_tokens: 9000, cause: "diff" }] } });
   await new Promise((r) => setImmediate(r));
   assert.ok(v.byCls("cr-pane")[0].textContent.includes("1/20 turns"), "stale overview preload must not overwrite newer Turns tab");

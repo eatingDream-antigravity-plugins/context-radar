@@ -804,6 +804,8 @@ fn test_install_script_hardening_semver_symlinks_and_curl_stdin() {
     fs::write(stage.join("skills/context-radar/SKILL.md"), "# skill").unwrap();
     fs::write(stage.join("assets/logo.svg"), "<svg/>").unwrap();
     fs::write(stage.join("plugin.json"), "{}").unwrap();
+    fs::write(stage.join("README.md"), "# README\n").unwrap();
+    fs::write(stage.join("README.zh-CN.md"), "# 中文说明\n").unwrap();
 
     let archive = td.path().join("pkg.tar.gz");
     let tar_status = Command::new("tar")
@@ -952,5 +954,9 @@ exit 1
             .mode()
             & 0o777,
         0o755
+    );
+    assert_eq!(
+        fs::read_to_string(plugins_dir.join("context-radar-mcp/README.zh-CN.md")).unwrap(),
+        "# 中文说明\n"
     );
 }
