@@ -1900,6 +1900,7 @@ test("flush inline handoff card (data-view=handoff) omits .sh outer mat and keep
   assert.ok(cssSrc.includes('html[data-view="handoff"],html[data-view="handoff"] body{background:transparent!important;min-height:0!important}'));
   assert.ok(cssSrc.includes('html[data-view="handoff"] .boot-frame{display:none!important}'));
   assert.ok(cssSrc.includes(".cr-ho{margin:0;padding:0;width:100%}"));
+  assert.ok(cssSrc.includes('@media(max-width:520px){html:not([data-view="handoff"]) .bt,.sw{min-height:34px}}'));
 
   const { sandbox, root } = createRenderSandbox("zh-CN");
   sandbox.render();

@@ -220,6 +220,6 @@ button,.cr-row,.cr-sub{cursor:pointer}
 
 @media(min-width:521px){.sh{max-width:960px;padding:12px 16px 20px}}
 @media(min-width:1025px){.sh{max-width:1408px;padding:16px 24px 28px}}
-@media(max-width:520px){:not(.cr-ho)>.bt,.sw{min-height:34px}}
+@media(max-width:520px){html:not([data-view="handoff"]) .bt,.sw{min-height:34px}}
 @media(max-width:379.98px){.abg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%}.abg>:last-child:nth-child(odd){grid-column:1/-1}.abg>.bt,.abg>.sw{width:100%;justify-content:center}}
 @media(max-width:360px){.hd h1{display:none}.sgr{grid-template-columns:1fr}}
