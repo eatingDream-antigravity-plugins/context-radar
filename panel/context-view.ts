@@ -582,7 +582,7 @@ export async function dispatchGrantRelay(params: {
 
 export function mountContextView(root: HTMLElement, host: ContextViewHost): ContextViewHandle {
   const doc = host.doc;
-  const win = host.win ?? (typeof window < "undefined" ? undefined : window);
+  const win = host.win ?? (typeof window === "undefined" ? undefined : window);
   const kit = createDomKit(doc);
   const { h, dv, sp, hd0, hdv, bt, mkB, sv, mkEmb } = kit;
   const { idTxt, mkId, relayNotes, relayBtns } = buildRelayHelpers(kit);
