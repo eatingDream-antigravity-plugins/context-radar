@@ -200,7 +200,10 @@ pub(crate) fn validate_pref_currency(raw: &str) -> Result<Option<&'static str>, 
 
 pub(crate) fn validate_pref_theme(raw: &str) -> Result<&'static str, String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("system") {
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("system")
+        || trimmed.eq_ignore_ascii_case("auto")
+    {
         return Ok("system");
     }
     if trimmed.eq_ignore_ascii_case("light") {
@@ -209,7 +212,7 @@ pub(crate) fn validate_pref_theme(raw: &str) -> Result<&'static str, String> {
     if trimmed.eq_ignore_ascii_case("dark") {
         return Ok("dark");
     }
-    Err("invalid theme; expected system, light, or dark".to_string())
+    Err("invalid theme; expected system, auto, light, or dark".to_string())
 }
 
 pub(crate) fn validate_pref_last_host_theme(raw: &str) -> Result<&'static str, String> {
@@ -1023,7 +1026,18 @@ pub fn parse_settings_value(raw: &Value, source_path: &str, generation: u64) -> 
         .unwrap_or(0);
     let allow_auto_handoff = ui_obj
         .and_then(|o| o.get("allow_auto_handoff"))
-        .and_then(Value::as_bool);
+        .and_then(Value::as_bool)
+        .or_else(|| {
+            ctx_obj
+                .and_then(|o| o.get("allow_auto_handoff"))
+                .and_then(Value::as_bool)
+        })
+        .or_else(|| {
+            ctx_obj
+                .and_then(|o| o.get("auto_handoff"))
+                .and_then(Value::as_bool)
+        })
+        .or_else(|| obj.get("allow_auto_handoff").and_then(Value::as_bool));
     let theme = ui_obj
         .and_then(|o| o.get("theme"))
         .or_else(|| obj.get("theme"))
@@ -1492,5 +1506,214 @@ mod tests {
         assert_eq!(fg_err.context.compact_threshold, 123000);
         assert_eq!(bg_err.context.compact_threshold, 360000);
         assert_ne!(fg.settings_signature(), bg_fresh.settings_signature());
+    }
+
+    fn assert_matches_schema(val: &Value, schema: &Value, path: &str) {
+        let Some(so) = schema.as_object() else {
+            return;
+        };
+        if let Some(expected_const) = so.get("const") {
+            assert_eq!(
+                val, expected_const,
+                "{path}: expected const {expected_const}"
+            );
+        }
+        if let Some(Value::Array(enums)) = so.get("enum") {
+            assert!(
+                enums.iter().any(|e| e == val),
+                "{path}: value {val} not in enum {enums:?}"
+            );
+        }
+        match so.get("type").and_then(Value::as_str) {
+            Some("object") => {
+                let obj = val
+                    .as_object()
+                    .unwrap_or_else(|| panic!("{path}: expected object, got {val}"));
+                let props = so.get("properties").and_then(Value::as_object);
+                let addl = so.get("additionalProperties");
+                if let Some(Value::Array(req)) = so.get("required") {
+                    for k in req.iter().filter_map(Value::as_str) {
+                        assert!(obj.contains_key(k), "{path}: missing required key {k}");
+                    }
+                }
+                for (k, v) in obj {
+                    let child_path = format!("{path}.{k}");
+                    if let Some(prop_schema) = props.and_then(|p| p.get(k)) {
+                        assert_matches_schema(v, prop_schema, &child_path);
+                    } else if let Some(addl_schema) = addl {
+                        if addl_schema == &Value::Bool(false) {
+                            panic!(
+                                "{child_path}: unexpected property (additionalProperties: false)"
+                            );
+                        } else if addl_schema.is_object() {
+                            assert_matches_schema(v, addl_schema, &child_path);
+                        }
+                    }
+                }
+            }
+            Some("array") => {
+                let arr = val
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{path}: expected array, got {val}"));
+                if let Some(item_schema) = so.get("items") {
+                    for (idx, item) in arr.iter().enumerate() {
+                        assert_matches_schema(item, item_schema, &format!("{path}[{idx}]"));
+                    }
+                }
+            }
+            Some("boolean") => assert!(val.is_boolean(), "{path}: expected boolean, got {val}"),
+            Some("string") => assert!(val.is_string(), "{path}: expected string, got {val}"),
+            Some("integer") => {
+                let n = val
+                    .as_i64()
+                    .unwrap_or_else(|| panic!("{path}: expected integer, got {val}"));
+                if let Some(min) = so.get("minimum").and_then(Value::as_i64) {
+                    assert!(n >= min, "{path}: {n} < minimum {min}");
+                }
+                if let Some(max) = so.get("maximum").and_then(Value::as_i64) {
+                    assert!(n <= max, "{path}: {n} > maximum {max}");
+                }
+            }
+            Some("number") => {
+                let n = val
+                    .as_f64()
+                    .unwrap_or_else(|| panic!("{path}: expected number, got {val}"));
+                if let Some(min) = so.get("minimum").and_then(Value::as_f64) {
+                    assert!(n >= min, "{path}: {n} < minimum {min}");
+                }
+                if let Some(ex_min) = so.get("exclusiveMinimum").and_then(Value::as_f64) {
+                    assert!(n > ex_min, "{path}: {n} <= exclusiveMinimum {ex_min}");
+                }
+                if let Some(max) = so.get("maximum").and_then(Value::as_f64) {
+                    assert!(n <= max, "{path}: {n} > maximum {max}");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn settings_schema_covers_example_saved_and_handoff_configs() {
+        let schema: Value = serde_json::from_str(include_str!("../settings.schema.json")).unwrap();
+        let example: Value =
+            serde_json::from_str(include_str!("../settings.example.json")).unwrap();
+
+        let top_props = schema["properties"].as_object().unwrap();
+        assert!(top_props.contains_key("ui"));
+        assert!(top_props.contains_key("allow_auto_handoff"));
+        let ctx_props = schema["properties"]["context"]["properties"]
+            .as_object()
+            .unwrap();
+        assert!(ctx_props.contains_key("allow_auto_handoff"));
+        assert!(ctx_props.contains_key("auto_handoff"));
+
+        assert_matches_schema(&example, &schema, "example");
+        let parsed_example = parse_settings_value(&example, "settings.example.json", 1);
+        assert_eq!(parsed_example.ui.allow_auto_handoff, Some(false));
+        assert_eq!(parsed_example.ui.theme, "system");
+
+        let td = tempfile::tempdir().unwrap();
+        let cfg_path = td.path().join("settings.json");
+        update_settings_file_atomic(
+            &cfg_path,
+            &SettingsPatch {
+                lang: Some("zh-CN".into()),
+                currency_code: Some("CNY".into()),
+                fx_rate: Some(7.25),
+                poll_interval_sec: Some(0),
+                bg_poll_interval_sec: Some(-1),
+                allow_auto_handoff: Some(true),
+                compact_threshold: Some(330_000),
+                theme: Some("auto".into()),
+                last_host_theme: Some("light".into()),
+            },
+        )
+        .unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        for key in saved.as_object().unwrap().keys() {
+            assert!(
+                top_props.contains_key(key),
+                "schema top-level properties missing saved key {key}"
+            );
+        }
+        assert_matches_schema(&saved, &schema, "saved");
+        assert_eq!(saved["ui"]["theme"], "system");
+
+        let user_aliases = serde_json::json!({
+            "allow_auto_handoff": true,
+            "context": {
+                "allow_auto_handoff": false,
+                "auto_handoff": true
+            },
+            "ui": {
+                "poll_interval_sec": 10,
+                "bg_poll_interval_sec": 60,
+                "allow_auto_handoff": false,
+                "theme": "dark",
+                "last_host_theme": "dark"
+            }
+        });
+        assert_matches_schema(&user_aliases, &schema, "user_aliases");
+    }
+
+    #[test]
+    fn allow_auto_handoff_alias_precedence_and_canonical_save() {
+        let ui_wins = serde_json::json!({
+            "allow_auto_handoff": false,
+            "context": { "allow_auto_handoff": false, "auto_handoff": false },
+            "ui": { "allow_auto_handoff": true }
+        });
+        assert_eq!(
+            parse_settings_value(&ui_wins, "test", 1)
+                .ui
+                .allow_auto_handoff,
+            Some(true)
+        );
+
+        let ctx_allow_wins = serde_json::json!({
+            "allow_auto_handoff": true,
+            "context": { "allow_auto_handoff": false, "auto_handoff": true }
+        });
+        assert_eq!(
+            parse_settings_value(&ctx_allow_wins, "test", 1)
+                .ui
+                .allow_auto_handoff,
+            Some(false)
+        );
+
+        let ctx_auto_wins = serde_json::json!({
+            "allow_auto_handoff": true,
+            "context": { "auto_handoff": false }
+        });
+        assert_eq!(
+            parse_settings_value(&ctx_auto_wins, "test", 1)
+                .ui
+                .allow_auto_handoff,
+            Some(false)
+        );
+
+        let root_fallback = serde_json::json!({ "allow_auto_handoff": false });
+        assert_eq!(
+            parse_settings_value(&root_fallback, "test", 1)
+                .ui
+                .allow_auto_handoff,
+            Some(false)
+        );
+
+        let td = tempfile::tempdir().unwrap();
+        let cfg_path = td.path().join("settings.json");
+        fs::write(&cfg_path, r#"{"context":{"auto_handoff":false}}"#).unwrap();
+        update_settings_file_atomic(
+            &cfg_path,
+            &SettingsPatch {
+                allow_auto_handoff: Some(true),
+                ..SettingsPatch::default()
+            },
+        )
+        .unwrap();
+        let reloaded = load_settings_once(Some(cfg_path.to_str().unwrap()));
+        assert_eq!(reloaded.ui.allow_auto_handoff, Some(true));
+        let disk: Value = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(disk["ui"]["allow_auto_handoff"], Value::Bool(true));
     }
 }
