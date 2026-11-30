@@ -1129,8 +1129,8 @@ const scheduleNextPoll = (): number => {
 async function refreshSnapshot(force = false, showSynced = false): Promise<void> {
   if (viewMode !== DB || !canCallTools) return;
   if (inFlightPoll) { if (force) queuedForce = true; return; }
-  cancelPoll(); inFlightPoll = true; const seq = ++pollSeq; inFlightSeq = seq; ct(spinTimer);
-  if (force || !snapshot) { refreshing = true; spinTimer = st(() => { if (refreshing) { showSpinner = true; render(); } }, 150); }
+  cancelPoll(); inFlightPoll = true; const seq = ++pollSeq; inFlightSeq = seq; ct(spinTimer); spinTimer = null;
+  if (force || !snapshot) { refreshing = true; spinTimer = st(() => { if (refreshing && inFlightSeq === seq && pollSeq === seq) { showSpinner = true; render(); } }, 150); }
   const t0 = performance.now();
   try {
     const isAr = filterTab === K_AR, args: Record<string, unknown> = { action: K_SN0, limit: isAr ? 50 : 25, show_history: filterTab === "subs", include_archived: isAr };
@@ -1139,7 +1139,7 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
     if (seq !== pollSeq) return;
     const rz = (x: number): number => M.max(0, M.round(x)), sc = res?.[K_SC2] as SnapshotData | undefined, srvMs = rz(num(sc?.[K_SM])), netRtt = rz(performance.now() - t0 - srvMs);
     serverMs = srvMs; ewmaRttMs = ewmaRttMs === null ? netRtt : M.round(ewmaRttMs * .65 + netRtt * .35);
-    pollErrors = 0; lastSyncTs = now(); ct(spinTimer); showSpinner = false;
+    pollErrors = 0; lastSyncTs = now(); ct(spinTimer); spinTimer = null; showSpinner = false;
     const finish = (): void => { refreshing = false; showSynced ? flashMicro(L(39)) : render(); };
     if (res?.[K_ERR]) { errorText = L(27); refreshing = false; render(); }
     else if (sc?.unchanged || (sc?.[K_DIG] && sc[K_DIG] === lastDigest && snapshot)) {
@@ -1157,30 +1157,52 @@ async function refreshSnapshot(force = false, showSynced = false): Promise<void>
     } else if (sc) { applySnapshot(sc); loadingInitial = false; errorText = ""; finish(); if (typeof maybePreloadHeroOverview === "function") maybePreloadHeroOverview(); }
   } catch (err: unknown) {
     if (seq !== pollSeq) return;
-    pollErrors += 1; errorText = `${(err as { message?: unknown } | null)?.message || err}`; ct(spinTimer); showSpinner = false; refreshing = false; render();
-  } finally { if (inFlightSeq === seq) { inFlightPoll = false; queuedForce ? ((queuedForce = false), void refreshSnapshot(true, false)) : scheduleNextPoll(); } }
+    pollErrors += 1; errorText = `${(err as { message?: unknown } | null)?.message || err}`; ct(spinTimer); spinTimer = null; showSpinner = false; refreshing = false; render();
+  } finally {
+    if (inFlightSeq === seq) {
+      ct(spinTimer); spinTimer = null;
+      const hadSpin = refreshing || showSpinner;
+      refreshing = false; showSpinner = false;
+      if (hadSpin) render();
+      inFlightPoll = false;
+      queuedForce ? ((queuedForce = false), void refreshSnapshot(true, false)) : scheduleNextPoll();
+    }
+  }
 }
 
 const ERT = { estimated_remaining_turns: 12 };
 let busyToken = 0;
 const withBusy = async (key: string, fn: () => Promise<void>): Promise<void> => { if (!canCallTools) return; const token = ++busyToken; loadingKey = key; render(); try { await fn(); } catch { flashMicro(L(27)); } finally { if (token === busyToken) loadingKey = ""; render(); } };
-const overviewSeq = new Map<string, number>();
-const fetchOverviewDatasets = async (cid: string): Promise<boolean> => {
-  const seq = (overviewSeq.get(cid) ?? 0) + 1;
-  overviewSeq.set(cid, seq);
+type TrayDataset = "turns" | "hotspots" | "advice";
+const dsReqSeq: Record<TrayDataset, Map<string, number>> = { turns: new Map(), hotspots: new Map(), advice: new Map() };
+const dsCommitSeq: Record<TrayDataset, Map<string, number>> = { turns: new Map(), hotspots: new Map(), advice: new Map() };
+const nextDsSeq = (ds: TrayDataset, cid: string): number => { const n = (dsReqSeq[ds].get(cid) ?? 0) + 1; dsReqSeq[ds].set(cid, n); return n; };
+const isResErr = (res: ToolCallResult | null | undefined): boolean => !res || !!res[K_ERR] || !res[K_SC2];
+const errFromRes = (res: ToolCallResult | null | undefined): string =>
+  (res?.[K_SC2] as { error?: string } | undefined)?.error || (res?.content as Array<{ text?: string }> | undefined)?.[0]?.text || L(27);
+const commitDs = (ds: TrayDataset, cid: string, seq: number, res: ToolCallResult | null | undefined): boolean => {
+  if (isResErr(res) || seq <= (dsCommitSeq[ds].get(cid) ?? 0)) return false;
+  dsCommitSeq[ds].set(cid, seq);
+  trayMap[ds].set(cid, res![K_SC2]);
+  return true;
+};
+const fetchOverviewDatasets = async (cid: string): Promise<{ changed: boolean; failed: boolean }> => {
+  const tSeq = nextDsSeq("turns", cid), hSeq = nextDsSeq(K_HS, cid);
   const [tSettled, hSettled] = await Promise.allSettled([
     callTool(`${K_PF}turns`, { [K_CID]: cid, limit: 24 }),
     callTool(`${K_PF}${K_HS}`, { [K_CID]: cid, mode: K_HS, top_k: 5 }),
   ]);
-  if (overviewSeq.get(cid) !== seq) return false;
-  let changed = false;
-  if (tSettled.status === "fulfilled" && !tSettled.value?.[K_ERR] && tSettled.value?.[K_SC2]) { cTurns.set(cid, tSettled.value[K_SC2] as TurnsPayload); changed = true; }
-  if (hSettled.status === "fulfilled" && !hSettled.value?.[K_ERR] && hSettled.value?.[K_SC2]) { cHot.set(cid, hSettled.value[K_SC2] as HotspotsPayload); changed = true; }
-  return changed;
+  const tRes = tSettled.status === "fulfilled" ? tSettled.value : null;
+  const hRes = hSettled.status === "fulfilled" ? hSettled.value : null;
+  const tChanged = commitDs("turns", cid, tSeq, tRes);
+  const hChanged = commitDs(K_HS, cid, hSeq, hRes);
+  const tFailed = isResErr(tRes) && tSeq === dsReqSeq.turns.get(cid);
+  const hFailed = isResErr(hRes) && hSeq === dsReqSeq[K_HS].get(cid);
+  return { changed: tChanged || hChanged, failed: tFailed || hFailed };
 };
 const preloadOverviewExtras = async (cid: string): Promise<void> => {
   if (!canCallTools) return;
-  try { if (await fetchOverviewDatasets(cid)) { subTrayRev += 1; render(); } } catch {}
+  try { const { changed } = await fetchOverviewDatasets(cid); if (changed) { subTrayRev += 1; render(); } } catch {}
 };
 const maybePreloadHeroOverview = (): void => {
   if (!canCallTools || viewMode !== DB) return;
@@ -1193,10 +1215,20 @@ const maybePreloadHeroOverview = (): void => {
   }
 };
 const loadTrayData = (cid: string, tab: TrayTab): Promise<void> | void => {
-  if (tab === "overview") return withBusy(`overview:${cid}`, async () => { await fetchOverviewDatasets(cid); subTrayRev += 1; });
-  const cfg: Record<"turns" | "hotspots" | "advice", [string, Record<string, unknown>]> = { turns: [`${K_PF}turns`, { limit: 24 }], [K_HS]: [`${K_PF}${K_HS}`, { mode: K_HS, top_k: 5 }], advice: ["radar_prepare_handoff", ERT] };
+  if (tab === "overview") return withBusy(`overview:${cid}`, async () => {
+    const { changed, failed } = await fetchOverviewDatasets(cid);
+    if (changed) subTrayRev += 1;
+    if (failed) flashMicro(L(27));
+  });
+  const cfg: Record<TrayDataset, [string, Record<string, unknown>]> = { turns: [`${K_PF}turns`, { limit: 24 }], [K_HS]: [`${K_PF}${K_HS}`, { mode: K_HS, top_k: 5 }], advice: ["radar_prepare_handoff", ERT] };
   const [m, a] = cfg[tab];
-  return withBusy(`${tab}:${cid}`, async () => { const res = await callTool(m, { [K_CID]: cid, ...a }); if (!res?.[K_ERR] && res?.[K_SC2]) { trayMap[tab].set(cid, res[K_SC2]); subTrayRev += 1; } });
+  return withBusy(`${tab}:${cid}`, async () => {
+    const seq = nextDsSeq(tab, cid);
+    let res: ToolCallResult | null = null;
+    try { res = await callTool(m, { [K_CID]: cid, ...a }); } catch {}
+    if (commitDs(tab, cid, seq, res)) subTrayRev += 1;
+    else if (isResErr(res) && seq === dsReqSeq[tab].get(cid)) flashMicro(errFromRes(res));
+  });
 };
 const openTray = (cid: string, tab: TrayTab): Promise<void> | void => {
   openTrays.set(cid, tab);

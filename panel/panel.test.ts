@@ -1699,3 +1699,198 @@ test("grid view (data-insp=0) stretches cards to equal row height, collapses sub
   assert.ok(withRec[2][3].textContent.includes("Cache 86%"));
   assert.ok(withRec[2][6].textContent.includes("2 subagents") && withRec[2][6].textContent.includes("1 waiting"));
 });
+
+test("concurrency state machine (#59): stale poll clears spinner/refreshing, tab writes order against overview preloads, and failed newer loads preserve valid datasets", async () => {
+  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
+  const applyM = viewSrc.match(/function applySnapshot\([\s\S]*?\n\}/)!;
+  const refreshM = viewSrc.match(/async function refreshSnapshot\([\s\S]*?\n\}/)!;
+  const traySliceStart = viewSrc.indexOf("const ERT =");
+  const traySliceEnd = viewSrc.indexOf("const openTray =");
+  assert.ok(applyM && refreshM && traySliceStart > 0 && traySliceEnd > traySliceStart);
+  const traySlice = viewSrc.slice(traySliceStart, traySliceEnd);
+
+  // 1. Stale poll reply (resolve & reject) clears refreshing/showSpinner/spinTimer in manual mode AND before queued refresh
+  const spinTimers: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
+  const pollResolvers: Array<{ resolve: (v: Record<string, unknown>) => void; reject: (e: unknown) => void; args: Record<string, unknown> }> = [];
+  const renderEvents: Array<{ kind: string; refreshing: boolean; showSpinner: boolean }> = [];
+  const pollBox = {
+    DB: "dashboard", D: { hidden: false }, DE: { lang: "en" }, M: Math,
+    performance: { now: () => 100 }, now: () => 1000,
+    st: (fn: () => void, ms: number) => { const h = { fn, ms, cancelled: false }; spinTimers.push(h); return h; },
+    ct: (h: { cancelled: boolean } | null) => { if (h) h.cancelled = true; },
+    num: (v: unknown) => Number(v) || 0, tr: (e: string) => e, L: (i: number) => `L${i}`, parseLoc: () => "",
+    K_AAH: "allow_auto_handoff", K_ST: "settings", K_PG: "pending_grant", K_DIG: "digest",
+    K_AR: "archived", K_SN0: "snapshot", K_PF: "context_radar_", K_SC2: "structuredContent",
+    K_SM: "server_ms", K_ERR: "isError", K_GA: "generated_at",
+    K_US: "ui_settings", K_TH: "theme", K_LHT: "last_host_theme", themeLocked: true, themePref: "system",
+    lastHostTheme: "dark", hostThemeLocked: 0, hostThemeSeq: 0, bridge: {},
+    parseTheme: (v: unknown) => (v === "light" || v === "dark" ? v : "system"),
+    parseHostTheme: (v: unknown) => (v === "light" ? "light" : "dark"),
+    viewMode: "dashboard", autoRefresh: false, canCallTools: true,
+    inFlightPoll: false, queuedForce: false, pollSeq: 0, inFlightSeq: 0,
+    refreshing: false, showSpinner: false, spinTimer: null as { cancelled: boolean } | null,
+    filterTab: "active", lastDigest: "d-cur",
+    snapshot: { mode: "snapshot", digest: "d-cur", sessions: [{ id: "c1", title: "Cur" }] } as Record<string, unknown>,
+    loadingInitial: false, errorText: "", serverMs: 0, ewmaRttMs: null,
+    pollErrors: 0, lastSyncTs: 0, unchangedHits: 0, langLocked: true, lang: "en", allowAutoHandoff: true,
+    cancelPoll: () => {}, scheduleNextPoll: () => 0, maybeAutoRelay: () => {}, flashMicro: () => {},
+    render: () => { renderEvents.push({ kind: "render", refreshing: pollBox.refreshing, showSpinner: pollBox.showSpinner }); },
+    callTool: (_name: string, args: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => {
+        renderEvents.push({ kind: "call", refreshing: pollBox.refreshing, showSpinner: pollBox.showSpinner });
+        pollResolvers.push({ resolve, reject, args });
+      }),
+    refreshSnapshot: null as unknown as (force?: boolean, showSynced?: boolean) => Promise<void>,
+  };
+  vm.runInNewContext(stripTs(`${applyM[0]}\n${refreshM[0]}`) + `\nthis.refreshSnapshot = refreshSnapshot;`, pollBox);
+
+  // 1a. Manual mode (autoRefresh=false): forced poll starts spinner, host snapshot bumps pollSeq, stale resolve must clear spinner
+  const pStaleOk = pollBox.refreshSnapshot(true);
+  assert.equal(pollBox.refreshing, true);
+  assert.equal(spinTimers.length, 1);
+  spinTimers[0].fn();
+  assert.equal(pollBox.showSpinner, true);
+  pollBox.pollSeq += 1; // simulates bridge.ontoolresult snapshot arriving while poll in flight
+  pollResolvers.shift()!.resolve({ isError: false, structuredContent: { mode: "snapshot", digest: "d-stale", server_ms: 1, sessions: [{ id: "stale", title: "Stale" }] } });
+  await pStaleOk;
+  assert.equal(pollBox.lastDigest, "d-cur", "stale poll reply must not overwrite snapshot");
+  assert.equal(pollBox.refreshing, false, "stale poll settle must clear refreshing");
+  assert.equal(pollBox.showSpinner, false, "stale poll settle must clear showSpinner");
+  assert.equal(pollBox.spinTimer, null);
+  assert.equal(pollBox.inFlightPoll, false);
+  assert.equal(renderEvents.at(-1)?.kind, "render");
+  assert.equal(renderEvents.at(-1)?.showSpinner, false);
+
+  // 1b. Stale poll rejection before spinTimer fires cancels spinTimer and clears refreshing
+  const pStaleErr = pollBox.refreshSnapshot(true);
+  assert.equal(pollBox.refreshing, true);
+  const timer2 = spinTimers[1];
+  pollBox.pollSeq += 1;
+  pollResolvers.shift()!.reject(new Error("timeout"));
+  await pStaleErr;
+  assert.equal(timer2.cancelled, true, "spinTimer must be cancelled when stale poll rejects");
+  assert.equal(pollBox.refreshing, false);
+  assert.equal(pollBox.showSpinner, false);
+  assert.equal(pollBox.errorText, "", "stale poll rejection must not surface errorText");
+
+  // 1c. Queued force refresh: spinner is cleared & rendered BEFORE queued refresh dispatches
+  renderEvents.length = 0;
+  const pFirst = pollBox.refreshSnapshot(true);
+  spinTimers[2].fn();
+  assert.equal(pollBox.showSpinner, true);
+  pollBox.pollSeq += 1;
+  void pollBox.refreshSnapshot(true); // sets queuedForce = true
+  pollResolvers.shift()!.resolve({ isError: false, structuredContent: { mode: "snapshot", digest: "d-stale-2", server_ms: 1, sessions: [] } });
+  await pFirst;
+  const resetIdx = renderEvents.findIndex((e) => e.kind === "render" && !e.refreshing && !e.showSpinner);
+  const secondCallIdx = renderEvents.findIndex((e, i) => i > 0 && e.kind === "call");
+  assert.ok(resetIdx >= 0 && secondCallIdx > resetIdx, "spinner reset render must precede queued refresh dispatch");
+  pollResolvers.shift()!.resolve({ isError: false, structuredContent: { mode: "snapshot", digest: "d-fresh", server_ms: 1, sessions: [{ id: "c2", title: "Fresh" }] } });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(pollBox.lastDigest, "d-fresh");
+  assert.equal(pollBox.refreshing, false);
+  assert.equal(pollBox.showSpinner, false);
+
+  // 2 & 3. Per-dataset ordering between Overview preload and Turns/Hotspots tabs + failure preservation
+  type PendingCall = { name: string; args: Record<string, unknown>; resolve: (v: Record<string, unknown>) => void; reject: (e: unknown) => void };
+  const pendingTray: PendingCall[] = [];
+  const flashed: string[] = [];
+  const cTurns = new Map<string, Record<string, unknown>>();
+  const cHot = new Map<string, Record<string, unknown>>();
+  const cAdv = new Map<string, Record<string, unknown>>();
+  const trayBox = {
+    DB: "dashboard", K_PF: "context_radar_", K_CID: "conversation_id", K_HS: "hotspots", K_ERR: "isError",
+    K_SC2: "structuredContent", K_LCT: "latest_context_tokens",
+    canCallTools: true, viewMode: "dashboard", loadingKey: "", subTrayRev: 0,
+    cTurns, cHot, cAdv,
+    trayMap: { turns: cTurns, hotspots: cHot, advice: cAdv },
+    preloadedOvRev: new Map<string, string>(),
+    num: (v: unknown) => Number(v) || 0,
+    L: (i: number) => `L${i}`,
+    render: () => {},
+    flashMicro: (m: string) => { flashed.push(m); },
+    resolveInspectTarget: () => null,
+    callTool: (name: string, args: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>((resolve, reject) => { pendingTray.push({ name, args, resolve, reject }); }),
+    preloadOverviewExtras: null as unknown as (cid: string) => Promise<void>,
+    fetchOverviewDatasets: null as unknown as (cid: string) => Promise<{ changed: boolean; failed: boolean }>,
+    loadTrayData: null as unknown as (cid: string, tab: string) => Promise<void>,
+  };
+  vm.runInNewContext(
+    stripTs(traySlice) + `\nthis.preloadOverviewExtras=preloadOverviewExtras;this.fetchOverviewDatasets=fetchOverviewDatasets;this.loadTrayData=loadTrayData;`,
+    trayBox
+  );
+
+  const takeCall = (name: string): PendingCall => {
+    const idx = pendingTray.findIndex((c) => c.name === name);
+    assert.ok(idx >= 0, `expected pending call ${name}`);
+    return pendingTray.splice(idx, 1)[0];
+  };
+
+  // 2a. Overview preload starts -> Turns tab starts & finishes FIRST -> Overview preload finishes later:
+  // cTurns keeps newer tab payload; cHot STILL commits preload hotspots (not discarded by Turns request!)
+  const pPre1 = trayBox.preloadOverviewExtras("c1");
+  const ov1Turns = takeCall("context_radar_turns");
+  const ov1Hot = takeCall("context_radar_hotspots");
+  const pTabTurns = trayBox.loadTrayData("c1", "turns");
+  const tabTurnsCall = takeCall("context_radar_turns");
+
+  tabTurnsCall.resolve({ isError: false, structuredContent: { total_turns: 20, turns: [{ turn: 20 }] } });
+  await pTabTurns;
+  assert.equal((cTurns.get("c1") as { total_turns: number }).total_turns, 20);
+
+  ov1Turns.resolve({ isError: false, structuredContent: { total_turns: 10, turns: [{ turn: 10 }] } });
+  ov1Hot.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 5, delta_tokens: 9000 }] } });
+  await pPre1;
+  assert.equal((cTurns.get("c1") as { total_turns: number }).total_turns, 20, "stale overview preload must not overwrite newer Turns tab write");
+  assert.equal((cHot.get("c1") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 5, "Turns tab request must not discard unrelated overview hotspots");
+
+  // 3a. Older Overview succeeds for hotspots AFTER a newer Overview fails for hotspots:
+  // cTurns keeps newer turns (total_turns=30); cHot commits older successful hotspots (turn=12) instead of discarding it!
+  const pPreOld = trayBox.preloadOverviewExtras("c2");
+  const oldT = takeCall("context_radar_turns");
+  const oldH = takeCall("context_radar_hotspots");
+  const pPreNew = trayBox.preloadOverviewExtras("c2");
+  const newT = takeCall("context_radar_turns");
+  const newH = takeCall("context_radar_hotspots");
+
+  newT.resolve({ isError: false, structuredContent: { total_turns: 30, turns: [{ turn: 30 }] } });
+  newH.resolve({ isError: true, content: [{ text: "Distillation failed" }], structuredContent: { found: false, error: "Distillation failed" } });
+  await pPreNew;
+  assert.equal((cTurns.get("c2") as { total_turns: number }).total_turns, 30);
+  assert.equal(cHot.has("c2"), false);
+
+  oldT.resolve({ isError: false, structuredContent: { total_turns: 25, turns: [{ turn: 25 }] } });
+  oldH.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 12, delta_tokens: 42000 }] } });
+  await pPreOld;
+  assert.equal((cTurns.get("c2") as { total_turns: number }).total_turns, 30, "older turns must not overwrite newer turns");
+  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 12, "older valid hotspots must still commit when newer hotspots load failed");
+
+  // 3b. Newer tab failure (both isError:true and reject) after valid dataset committed preserves last valid dataset + surfaces error
+  flashed.length = 0;
+  const pHotFail1 = trayBox.loadTrayData("c2", "hotspots");
+  takeCall("context_radar_hotspots").resolve({ isError: true, content: [{ text: "Hotspots busy" }], structuredContent: { found: false, error: "Hotspots busy" } });
+  await pHotFail1;
+  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 12, "isError response must preserve last valid hotspots");
+  assert.deepEqual(flashed, ["Hotspots busy"]);
+
+  flashed.length = 0;
+  const pHotFail2 = trayBox.loadTrayData("c2", "hotspots");
+  takeCall("context_radar_hotspots").reject(new Error("rpc closed"));
+  await pHotFail2;
+  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 12, "rejected request must preserve last valid hotspots");
+  assert.deepEqual(flashed, ["L27"]);
+
+  // 3c. Stale failure (superseded by newer request) must NOT flash error toast over newer success
+  flashed.length = 0;
+  const pHotStaleFail = trayBox.loadTrayData("c2", "hotspots");
+  const staleHotCall = takeCall("context_radar_hotspots");
+  const pHotNewOk = trayBox.loadTrayData("c2", "hotspots");
+  const newHotCall = takeCall("context_radar_hotspots");
+  newHotCall.resolve({ isError: false, structuredContent: { found: true, hotspots: [{ turn: 18, delta_tokens: 51000 }] } });
+  await pHotNewOk;
+  staleHotCall.reject(new Error("stale timeout"));
+  await pHotStaleFail;
+  assert.equal((cHot.get("c2") as { hotspots: Array<{ turn: number }> }).hotspots[0].turn, 18);
+  assert.deepEqual(flashed, [], "stale failed request must not flash error toast after newer request superseded it");
+});
