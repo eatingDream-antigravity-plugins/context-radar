@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.7.4](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.3...v1.7.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* **panel:** clear stale poll spinner, order tray dataset writes, and sync kit ([#60](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/60)) ([672dcb8](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/672dcb8218d6d30f2b23af952a3ec8a6be067b89))
+
 ## [1.7.3](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.7.2...v1.7.3) (2026-11-29)
 
 
