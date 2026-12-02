@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.2](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.1...v1.8.2) (2026-12-02)
+
+
+### Documentation
+
+* **skill:** clarify standalone-only scope of context-radar-exec PreToolUse hook ([#78](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/78)) ([fee2aa2](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/fee2aa2cff31af93b8d264b4a158ae2cdac13ff2))
+
 ## [1.8.1](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.0...v1.8.1) (2026-11-30)
 
 
