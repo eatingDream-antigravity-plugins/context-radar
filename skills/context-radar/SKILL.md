@@ -33,7 +33,7 @@ description: >-
 - **Budget defaults**: On a `512k` window, global defaults are `300k / 360k / 430k` (warn / compact / critical), aligned with each model tier's `urgent_ctx`.
 - **Respect hard gates & boundaries**: Call `radar_commit_handoff` only at a clean milestone once `radar_prepare_handoff` reports `gate_allowed: true`.
 - **Subagents & asides**: Active subagents and `/btw` asides do not block main-chat `/compact` (post-compact recall preserves continuity); subagents/asides themselves have no `/compact` input box, so wrap up subagents in a fresh worker and handle `/btw` asides from their parent chat.
-- **Command waiting**: Pass `WaitMsBeforeAsync: 10000` for normal `run_command` calls (`IsDaemon: true` for long-running servers/watchers); the `PreToolUse` guard exempts daemons automatically.
+- **Command waiting**: Pass `WaitMsBeforeAsync: 10000` for normal `run_command` calls (`IsDaemon: true` for long-running servers/watchers); when the optional `context-radar-exec` `PreToolUse` hook is enabled (standalone plugin mode), it exempts daemons automatically.
 
 ## Cross-Client Setup
 
