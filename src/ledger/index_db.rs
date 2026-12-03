@@ -29,6 +29,20 @@ pub struct DbVersionSig {
     pub wal_size: u64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StepProbeCache {
+    /// Bitmask of detected `steps` columns + flags:
+    /// bit 0 = step_type, bit 1 = status, bit 2 = error_details, bit 3 = step_payload,
+    /// bit 6 (0x40) = trajectory_meta checked, bit 7 (0x80) = cache valid.
+    pub cols_mask: u8,
+    /// Active rows (`status IN (1,2,8,9,11)`) sorted by `idx DESC`: `(idx, step_type, status, start_ts, gen_idx)`.
+    pub active_steps: Vec<(i64, i32, i32, f64, Option<i64>)>,
+    /// Latest step with `step_type IN (15, 17, 23)`: `(idx, status, extracted_error_summary)`.
+    pub latest_err_cand: Option<(i64, i32, String)>,
+    /// Latest `step_type = 23 AND status = 3` checkpoint summary byte length.
+    pub compact_summary_bytes: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct ParsedLedgerState {
     pub dev: u64,
@@ -44,6 +58,7 @@ pub struct ParsedLedgerState {
     pub by_resp: HashMap<String, usize>,
     pub turns: Arc<Vec<TurnSample>>,
     pub live_probe: LiveStepProbe,
+    pub probe_cache: StepProbeCache,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,6 +73,8 @@ struct PersistedPayload {
     turns: Vec<TurnSample>,
     #[serde(default)]
     live_probe: LiveStepProbe,
+    #[serde(default)]
+    probe_cache: StepProbeCache,
 }
 
 pub struct IndexDbCache {
@@ -282,6 +299,7 @@ impl IndexDbCache {
             by_resp,
             turns: Arc::new(payload.turns),
             live_probe: payload.live_probe,
+            probe_cache: payload.probe_cache,
         })
     }
 
@@ -311,6 +329,7 @@ impl IndexDbCache {
             saw_turn_start: state.saw_turn_start,
             turns: (*state.turns).clone(),
             live_probe: state.live_probe.clone(),
+            probe_cache: state.probe_cache.clone(),
         };
 
         let Ok(raw_json) = serde_json::to_vec(&payload) else {
@@ -382,6 +401,7 @@ mod tests {
             by_resp: HashMap::new(),
             turns: Arc::new(Vec::new()),
             live_probe: LiveStepProbe::default(),
+            probe_cache: StepProbeCache::default(),
         };
         cache.save("cid-ok", &state);
         assert!(cache.load("cid-ok", 1, 2).is_some());

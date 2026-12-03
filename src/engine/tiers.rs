@@ -1,9 +1,6 @@
 //! Pure, acyclic model-family predicates, KV-cache TTL constants, and model x effort budget tiers.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
-
-use regex::Regex;
 
 use crate::i18n::{resolve_active_lang, Lang};
 pub use crate::settings::{BudgetTierSpec, TierMatchRule};
@@ -22,7 +19,6 @@ pub fn is_gemini_4_model(model: &str, model_display: &str) -> bool {
     let d = model_display.trim().to_ascii_lowercase();
     m.starts_with("gemini-4")
         || m.contains("/gemini-4")
-        || d.starts_with("gemini 4")
         || d.contains("gemini 4")
         || d.contains("gemini-4")
 }
@@ -61,8 +57,6 @@ pub fn model_cache_ttl_sec(model: &str, model_display: &str) -> f64 {
 }
 
 /// Effective critical threshold aligning UI red status, alert copy, and `urgent` gate 1:1.
-/// Uses the resolved tier's `urgent_ctx` by default, honoring an explicit non-default user
-/// `context.critical_threshold` override when configured.
 #[inline]
 pub fn effective_critical_threshold(prof: &BudgetTierSpec, settings: &Settings) -> u64 {
     if settings.context.critical_threshold != DEFAULT_CRITICAL_THRESHOLD {
@@ -72,133 +66,141 @@ pub fn effective_critical_threshold(prof: &BudgetTierSpec, settings: &Settings) 
     }
 }
 
-fn fast_model_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?:^|[\s_\-/])(?:flash|mini|haiku|lite|hydrogen|nano)(?:$|[\s_\-/])").unwrap()
-    })
+fn has_delim_token(raw: &str, tokens: &[&str], allow_paren: bool) -> bool {
+    let is_left =
+        |c: char| c.is_whitespace() || matches!(c, '_' | '-' | '/') || (allow_paren && c == '(');
+    let is_right =
+        |c: char| c.is_whitespace() || matches!(c, '_' | '-' | '/') || (allow_paren && c == ')');
+    for &tok in tokens {
+        let mut start = 0usize;
+        while let Some(rel) = raw[start..].find(tok) {
+            let pos = start + rel;
+            let end = pos + tok.len();
+            let ok_l = pos == 0 || raw[..pos].chars().next_back().is_some_and(is_left);
+            let ok_r = end == raw.len() || raw[end..].chars().next().is_some_and(is_right);
+            if ok_l && ok_r {
+                return true;
+            }
+            start = pos + 1;
+        }
+    }
+    false
 }
 
-fn xhigh_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?:^|[\s_\-/(])(?:xhigh|o3)(?:$|[\s_\-/)])").unwrap())
+struct BuiltinTierRow {
+    id: &'static str,
+    zh: &'static str,
+    en: &'static str,
+    min_ctx: u64,
+    recommend_ctx: u64,
+    urgent_ctx: u64,
+    min_turns_since_ckpt: usize,
+    min_remaining_turns: usize,
 }
 
-fn pro_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?:^|[\s_\-/])pro(?:$|[\s_\-/])").unwrap())
+impl BuiltinTierRow {
+    fn to_spec(&self, zh: bool) -> BudgetTierSpec {
+        BudgetTierSpec {
+            profile_id: self.id.to_string(),
+            label: if zh { self.zh } else { self.en }.to_string(),
+            min_ctx: self.min_ctx,
+            recommend_ctx: self.recommend_ctx,
+            urgent_ctx: self.urgent_ctx,
+            min_turns_since_ckpt: self.min_turns_since_ckpt,
+            min_remaining_turns: self.min_remaining_turns,
+        }
+    }
 }
 
-fn neon_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?:^|[\s_\-/(])neon(?:$|[\s_\-/)])").unwrap())
-}
+const BUILTIN_TIER_ROWS: &[BuiltinTierRow] = &[
+    BuiltinTierRow {
+        id: "carbon_heavy",
+        zh: "旗舰 · 重度",
+        en: "Flagship · Heavy",
+        min_ctx: 250_000,
+        recommend_ctx: 300_000,
+        urgent_ctx: 390_000,
+        min_turns_since_ckpt: 15,
+        min_remaining_turns: 7,
+    },
+    BuiltinTierRow {
+        id: "high_reasoning",
+        zh: "深度推理",
+        en: "Deep reasoning",
+        min_ctx: 270_000,
+        recommend_ctx: 330_000,
+        urgent_ctx: 415_000,
+        min_turns_since_ckpt: 15,
+        min_remaining_turns: 7,
+    },
+    BuiltinTierRow {
+        id: "flagship",
+        zh: "旗舰",
+        en: "Flagship",
+        min_ctx: 310_000,
+        recommend_ctx: 370_000,
+        urgent_ctx: 440_000,
+        min_turns_since_ckpt: 18,
+        min_remaining_turns: 8,
+    },
+    BuiltinTierRow {
+        id: "standard",
+        zh: "均衡",
+        en: "Balanced",
+        min_ctx: 300_000,
+        recommend_ctx: 360_000,
+        urgent_ctx: 430_000,
+        min_turns_since_ckpt: 18,
+        min_remaining_turns: 8,
+    },
+    BuiltinTierRow {
+        id: "claude_tier",
+        zh: "Claude（写缓存按 1.25 倍计费）",
+        en: "Claude (cache writes ×1.25)",
+        min_ctx: 300_000,
+        recommend_ctx: 360_000,
+        urgent_ctx: 440_000,
+        min_turns_since_ckpt: 22,
+        min_remaining_turns: 10,
+    },
+    BuiltinTierRow {
+        id: "fast_reasoning",
+        zh: "快速 · 推理",
+        en: "Fast · Reasoning",
+        min_ctx: 320_000,
+        recommend_ctx: 380_000,
+        urgent_ctx: 445_000,
+        min_turns_since_ckpt: 20,
+        min_remaining_turns: 10,
+    },
+    BuiltinTierRow {
+        id: "fast",
+        zh: "快速 · 省钱",
+        en: "Fast · Low cost",
+        min_ctx: 340_000,
+        recommend_ctx: 400_000,
+        urgent_ctx: 460_000,
+        min_turns_since_ckpt: 25,
+        min_remaining_turns: 12,
+    },
+];
 
-fn carbon_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?:^|[\s_\-/(])(?:carbon|argon)(?:$|[\s_\-/)])").unwrap())
+fn lookup_tier(id: &str, zh: bool, settings: &Settings) -> Option<BudgetTierSpec> {
+    if let Some(ov) = settings.budgets.profiles.get(id) {
+        return Some(ov.clone());
+    }
+    BUILTIN_TIER_ROWS
+        .iter()
+        .find(|r| r.id == id)
+        .map(|r| r.to_spec(zh))
 }
 
 pub fn builtin_tiers_for_lang(lang: Lang) -> HashMap<String, BudgetTierSpec> {
     let zh = lang.is_zh();
-    let mut m = HashMap::new();
-    let specs = [
-        BudgetTierSpec {
-            profile_id: "carbon_heavy".into(),
-            label: if zh {
-                "旗舰 · 重度".into()
-            } else {
-                "Flagship · Heavy".into()
-            },
-            min_ctx: 250_000,
-            recommend_ctx: 300_000,
-            urgent_ctx: 390_000,
-            min_turns_since_ckpt: 15,
-            min_remaining_turns: 7,
-        },
-        BudgetTierSpec {
-            profile_id: "high_reasoning".into(),
-            label: if zh {
-                "深度推理".into()
-            } else {
-                "Deep reasoning".into()
-            },
-            min_ctx: 270_000,
-            recommend_ctx: 330_000,
-            urgent_ctx: 415_000,
-            min_turns_since_ckpt: 15,
-            min_remaining_turns: 7,
-        },
-        BudgetTierSpec {
-            profile_id: "flagship".into(),
-            label: if zh {
-                "旗舰".into()
-            } else {
-                "Flagship".into()
-            },
-            min_ctx: 310_000,
-            recommend_ctx: 370_000,
-            urgent_ctx: 440_000,
-            min_turns_since_ckpt: 18,
-            min_remaining_turns: 8,
-        },
-        BudgetTierSpec {
-            profile_id: "standard".into(),
-            label: if zh {
-                "均衡".into()
-            } else {
-                "Balanced".into()
-            },
-            min_ctx: 300_000,
-            recommend_ctx: 360_000,
-            urgent_ctx: 430_000,
-            min_turns_since_ckpt: 18,
-            min_remaining_turns: 8,
-        },
-        BudgetTierSpec {
-            profile_id: "claude_tier".into(),
-            label: if zh {
-                "Claude（写缓存按 1.25 倍计费）".into()
-            } else {
-                "Claude (cache writes ×1.25)".into()
-            },
-            min_ctx: 300_000,
-            recommend_ctx: 360_000,
-            urgent_ctx: 440_000,
-            min_turns_since_ckpt: 22,
-            min_remaining_turns: 10,
-        },
-        BudgetTierSpec {
-            profile_id: "fast_reasoning".into(),
-            label: if zh {
-                "快速 · 推理".into()
-            } else {
-                "Fast · Reasoning".into()
-            },
-            min_ctx: 320_000,
-            recommend_ctx: 380_000,
-            urgent_ctx: 445_000,
-            min_turns_since_ckpt: 20,
-            min_remaining_turns: 10,
-        },
-        BudgetTierSpec {
-            profile_id: "fast".into(),
-            label: if zh {
-                "快速 · 省钱".into()
-            } else {
-                "Fast · Low cost".into()
-            },
-            min_ctx: 340_000,
-            recommend_ctx: 400_000,
-            urgent_ctx: 460_000,
-            min_turns_since_ckpt: 25,
-            min_remaining_turns: 12,
-        },
-    ];
-    for s in specs {
-        m.insert(s.profile_id.clone(), s);
-    }
-    m
+    BUILTIN_TIER_ROWS
+        .iter()
+        .map(|r| (r.id.to_string(), r.to_spec(zh)))
+        .collect()
 }
 
 pub fn builtin_tiers() -> HashMap<String, BudgetTierSpec> {
@@ -206,11 +208,10 @@ pub fn builtin_tiers() -> HashMap<String, BudgetTierSpec> {
 }
 
 fn rule_matches(rule: &TierMatchRule, raw: &str) -> bool {
-    if !rule.exclude_any.is_empty()
-        && rule
-            .exclude_any
-            .iter()
-            .any(|tok| raw.contains(tok.as_str()))
+    if rule
+        .exclude_any
+        .iter()
+        .any(|tok| raw.contains(tok.as_str()))
     {
         return false;
     }
@@ -233,45 +234,46 @@ pub fn resolve_budget_tier(
     model_display: &str,
     settings: &Settings,
 ) -> BudgetTierSpec {
-    let lang = resolve_active_lang(&settings.lang);
+    let zh = resolve_active_lang(&settings.lang).is_zh();
     let raw = format!("{} {}", model.trim(), model_display.trim())
         .trim()
         .to_ascii_lowercase();
-    let mut merged = builtin_tiers_for_lang(lang);
-    for (k, v) in &settings.budgets.profiles {
-        merged.insert(k.clone(), v.clone());
-    }
 
     for rule in &settings.budgets.profile_rules {
-        if let Some(spec) = merged.get(&rule.profile) {
-            if rule_matches(rule, &raw) {
-                return spec.clone();
+        if rule_matches(rule, &raw) {
+            if let Some(spec) = lookup_tier(&rule.profile, zh, settings) {
+                return spec;
             }
         }
     }
 
-    let is_xhigh = xhigh_re().is_match(&raw);
-    if raw.contains("claude") || raw.contains("opus") || raw.contains("sonnet") {
-        return merged.remove("claude_tier").unwrap();
-    }
-    if fast_model_re().is_match(&raw) {
-        let key = if is_xhigh { "fast_reasoning" } else { "fast" };
-        return merged.remove(key).unwrap();
-    }
-    if carbon_re().is_match(&raw) {
-        return merged.remove("carbon_heavy").unwrap();
-    }
-    if is_xhigh {
-        return merged.remove("high_reasoning").unwrap();
-    }
-    if neon_re().is_match(&raw)
-        || (pro_re().is_match(&raw) && !(raw.contains("medium") || raw.contains("low")))
+    let is_xhigh = has_delim_token(&raw, &["xhigh", "o3"], true);
+    let key = if raw.contains("claude") || raw.contains("opus") || raw.contains("sonnet") {
+        "claude_tier"
+    } else if has_delim_token(
+        &raw,
+        &["flash", "mini", "haiku", "lite", "hydrogen", "nano"],
+        false,
+    ) {
+        if is_xhigh {
+            "fast_reasoning"
+        } else {
+            "fast"
+        }
+    } else if has_delim_token(&raw, &["carbon", "argon"], true) {
+        "carbon_heavy"
+    } else if is_xhigh {
+        "high_reasoning"
+    } else if has_delim_token(&raw, &["neon"], true)
+        || (has_delim_token(&raw, &["pro"], false)
+            && !(raw.contains("medium") || raw.contains("low")))
     {
-        return merged.remove("flagship").unwrap();
-    }
+        "flagship"
+    } else {
+        settings.budgets.default_profile.as_str()
+    };
 
-    merged
-        .remove(&settings.budgets.default_profile)
-        .or_else(|| merged.remove("standard"))
-        .unwrap()
+    lookup_tier(key, zh, settings)
+        .or_else(|| lookup_tier("standard", zh, settings))
+        .expect("builtin standard tier exists")
 }

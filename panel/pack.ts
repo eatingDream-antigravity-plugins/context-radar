@@ -35,7 +35,7 @@ function tryCliBundle(
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cr-pack-"));
     fs.mkdirSync(path.join(tmpDir, "kit"), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, "kit", "bridge.ts"), fs.readFileSync(bridgeTs, "utf8"), "utf8");
-    for (const rel of ["context-view.ts", "rpc-gate.ts"]) {
+    for (const rel of ["context-view.ts", "context-format.ts", "context-relay.ts", "context-render.ts", "rpc-gate.ts"]) {
       const src = path.join(path.dirname(entryTs), rel);
       if (fs.existsSync(src)) {
         fs.writeFileSync(path.join(tmpDir, rel), fs.readFileSync(src, "utf8"), "utf8");
