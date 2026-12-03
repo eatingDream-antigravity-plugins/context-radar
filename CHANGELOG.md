@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.3](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.2...v1.8.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **panel:** sync Panel Kit v0.5.1 (fa2377ac7ab4) ([#80](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/80)) ([1153f65](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/1153f65e6c77c250dd561317f1f26207a3371e60))
+
 ## [1.8.2](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.1...v1.8.2) (2026-12-02)
 
 
