@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.5](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.4...v1.8.5) (2026-12-04)
+
+
+### Documentation
+
+* prune restated file map and fix stale engine::grants path in AGENTS.md ([#84](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/84)) ([463b20d](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/463b20db5196caef44a978b32a40fc1c9af66486))
+
 ## [1.8.4](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.3...v1.8.4) (2026-12-04)
 
 
