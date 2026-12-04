@@ -150,12 +150,14 @@ pub fn classify_cold_cache_turns_detailed(
             if !sorted_indices.is_empty() {
                 let lo = sorted_indices.partition_point(|&x| x <= prev_step);
                 let hi = sorted_indices.partition_point(|&x| x < t.step_idx);
-                for &idx in &sorted_indices[lo..hi] {
-                    if let Some(st) = tmap.get(&idx) {
-                        if st == "CHECKPOINT" {
-                            saw_ckpt_between = true;
-                        } else if st == "USER_INPUT" || st == "SYSTEM_MESSAGE" {
-                            saw_user_or_sys_between = true;
+                if lo < hi {
+                    for &idx in &sorted_indices[lo..hi] {
+                        if let Some(st) = tmap.get(&idx) {
+                            if st == "CHECKPOINT" {
+                                saw_ckpt_between = true;
+                            } else if st == "USER_INPUT" || st == "SYSTEM_MESSAGE" {
+                                saw_user_or_sys_between = true;
+                            }
                         }
                     }
                 }

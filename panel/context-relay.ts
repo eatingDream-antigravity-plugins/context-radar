@@ -121,7 +121,7 @@ export async function dispatchGrantRelay(params: {
   const mf = (m: string): void => fail(isMan ? m : "");
   const ow = lAt(23);
 
-  if (!canMessage || (isCmp && !isInline && !canDirectCid(snapshot, canMessage, ownerCid, cid, ws, p.workspaces))) {
+  if (!canMessage || !sendMessage || (isCmp && !isInline && !canDirectCid(snapshot, canMessage, ownerCid, cid, ws, p.workspaces))) {
     if (isMan) await cpCmp();
     return fail("");
   }

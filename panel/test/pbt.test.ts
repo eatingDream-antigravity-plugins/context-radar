@@ -494,7 +494,14 @@ test("PBT Panel-I3 (FC-16): auto-relay guard & dispatch fail closed across 250 r
     const snapshot: ContextSnapshotData = {
       daemon_workspace: "/ws/main",
       summary: { running_main_count: runningMain },
-      sessions: [],
+      sessions: [
+        {
+          id: "cid-owner",
+          title: "Owner",
+          is_active: true,
+          workspace: "/ws/main",
+        } as SessionItem,
+      ],
     };
     const attemptedGrants = new Set<string>(alreadyAttempted ? [grant.grant_id!] : []);
 

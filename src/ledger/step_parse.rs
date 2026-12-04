@@ -693,8 +693,15 @@ pub(crate) fn parse_db_incremental(
             }
             continue;
         };
-        let (model_out, disp_out) =
-            resolve_model_labels(&prev.models, parsed.gen_idx, &mut prev.last_known_model);
+        let (model_out, disp_out) = if is_recheck && !prev.models.contains_key(&parsed.gen_idx) {
+            if let Some(existing) = turns_mut.iter().find(|t| t.step_idx == sidx) {
+                (existing.model.clone(), existing.model_display.clone())
+            } else {
+                resolve_model_labels(&prev.models, parsed.gen_idx, &mut prev.last_known_model)
+            }
+        } else {
+            resolve_model_labels(&prev.models, parsed.gen_idx, &mut prev.last_known_model)
+        };
         apply_decoded_step(
             sidx,
             stype,

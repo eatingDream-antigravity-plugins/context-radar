@@ -402,6 +402,7 @@ mod imp {
     extern "C" {
         fn inotify_init1(flags: i32) -> i32;
         fn inotify_add_watch(fd: i32, pathname: *const c_char, mask: u32) -> i32;
+        fn inotify_rm_watch(fd: i32, wd: i32) -> i32;
         fn read(fd: i32, buf: *mut c_void, count: usize) -> isize;
         fn close(fd: i32) -> i32;
     }
@@ -450,6 +451,22 @@ mod imp {
             let cpath = CString::new(path.as_os_str().as_bytes()).ok()?;
             let wd = unsafe { inotify_add_watch(self.fd, cpath.as_ptr(), DIR_MASK) };
             (wd >= 0).then_some(wd)
+        }
+
+        fn reset_all_watches(&mut self) {
+            if self.fd >= 0 {
+                for slot in [&mut self.root_wd, &mut self.conv_wd, &mut self.ann_wd] {
+                    if let Some(wd) = slot.take() {
+                        unsafe {
+                            let _ = inotify_rm_watch(self.fd, wd);
+                        }
+                    }
+                }
+            } else {
+                self.root_wd = None;
+                self.conv_wd = None;
+                self.ann_wd = None;
+            }
         }
 
         pub(crate) fn ensure_core_watches(
@@ -520,14 +537,17 @@ mod imp {
                     off = name_start + name_len;
 
                     if (ev.mask & IN_Q_OVERFLOW) != 0 {
+                        self.reset_all_watches();
                         out.fallback_full = true;
                         continue;
                     }
                     let self_gone = (ev.mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED)) != 0;
                     if Some(ev.wd) == self.root_wd {
                         if self_gone {
-                            self.root_wd = None;
+                            self.reset_all_watches();
                             out.root_changed = true;
+                            out.conv_dir_changed = true;
+                            out.ann_dir_changed = true;
                         } else if name.starts_with("conversation_summaries.db") {
                             out.summaries_changed = true;
                         } else if name == "conversations"

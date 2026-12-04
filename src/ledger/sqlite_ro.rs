@@ -173,15 +173,18 @@ impl LedgerReader {
     pub(crate) fn try_read_summaries_polled(
         &mut self,
     ) -> rusqlite::Result<Arc<HashMap<String, SummaryRecord>>> {
-        let ann_dirty = self.dir_tracker.take_ann_dirty();
-        let sum_dirty = self.dir_tracker.take_summaries_dirty();
-        self.summaries.try_read(
+        let ann_dirty = self.dir_tracker.peek_ann_dirty();
+        let sum_dirty = self.dir_tracker.peek_summaries_dirty();
+        let res = self.summaries.try_read(
             &self.summaries_db,
             &self.ann_dir,
             &mut self.annotations,
             ann_dirty,
             sum_dirty,
-        )
+        )?;
+        self.dir_tracker.clear_ann_dirty();
+        self.dir_tracker.clear_summaries_dirty();
+        Ok(res)
     }
 
     pub fn read_turns(

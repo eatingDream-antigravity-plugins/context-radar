@@ -699,16 +699,17 @@ impl TelemetryEngine {
                     return None;
                 }
             } else {
+                // Running sessions contribute to global model_windows / active_carbon_count even
+                // when outside ws_filter; force full rebuild if any unselected running session changed.
+                if st.running_ids.contains(cid) {
+                    return None;
+                }
                 // Unselected CID modified: if filtered out by workspace/archived/subagent rules,
                 // it cannot enter selection; otherwise its new mtime may promote it into top-N!
                 let filtered_out = (!key.ws_filter.is_empty()
                     && !s.is_some_and(|r| r.matches_workspace_filter(&key.ws_filter)))
-                    || (s.is_some_and(SummaryRecord::is_subagent)
-                        && !key.show_history
-                        && !st.running_ids.contains(cid))
-                    || (s.is_some_and(|r| r.archived)
-                        && !key.include_archived
-                        && !st.running_ids.contains(cid));
+                    || (s.is_some_and(SummaryRecord::is_subagent) && !key.show_history)
+                    || (s.is_some_and(|r| r.archived) && !key.include_archived);
                 if !filtered_out {
                     return None;
                 }

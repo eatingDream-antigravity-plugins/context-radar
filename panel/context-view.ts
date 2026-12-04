@@ -303,8 +303,10 @@ export function mountContextView(root: HTMLElement, host: ContextViewHost): Cont
       const seq = nextDsSeq(tab, cid);
       let res: ContextToolResult | null = null;
       try { res = await host.callTool(m, { conversation_id: cid, ...a }); } catch {}
-      if (commitDs(tab, cid, seq, res)) state.subTrayRev += 1;
-      else if (isResErr(res) && seq === dsReqSeq[tab].get(cid)) flashMicro(errFromRes(res), "er");
+      if (commitDs(tab, cid, seq, res)) {
+        state.subTrayRev += 1;
+        render();
+      } else if (isResErr(res) && seq === dsReqSeq[tab].get(cid)) flashMicro(errFromRes(res), "er");
     });
   };
   const openTray = (cid: string, tab: TrayTab): Promise<void> | void => {

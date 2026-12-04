@@ -2010,6 +2010,7 @@ fn check_acp_fsm_trace(
     let mut active_prompt_id: Option<i64> = None;
     let mut active_internal_id: Option<Value> = None;
     let mut tool_seq = 1usize;
+    let mut compacts_in_turn = 0usize;
 
     for (idx, &op) in ops.iter().enumerate() {
         match op {
@@ -2017,6 +2018,7 @@ fn check_acp_fsm_trace(
                 if active_prompt_id.is_some() || active_internal_id.is_some() {
                     continue;
                 }
+                compacts_in_turn = 0;
                 let text = if op == AcpFsmOp::PromptUserCompact {
                     "/compact manual"
                 } else {
@@ -2088,6 +2090,7 @@ fn check_acp_fsm_trace(
                 }));
             }
             AcpFsmOp::AgentEndTurn => {
+                let prev_total = coord.total_auto_compacts();
                 if let Some(int_id) = active_internal_id.take() {
                     let outs = coord.on_agent_message(json!({
                         "jsonrpc": "2.0", "id": int_id, "result": { "stopReason": "end_turn" }
@@ -2111,6 +2114,7 @@ fn check_acp_fsm_trace(
                         }
                     }
                 }
+                compacts_in_turn += coord.total_auto_compacts().saturating_sub(prev_total);
             }
             AcpFsmOp::ClientCancel => {
                 let _ = coord.on_client_message(json!({
@@ -2125,6 +2129,7 @@ fn check_acp_fsm_trace(
                 }));
                 active_prompt_id = None;
                 active_internal_id = None;
+                compacts_in_turn = 0;
                 if coord.has_internal_compact(sid) {
                     return Err(format!(
                         "orphaned internal compact after SessionClose at step {idx}"
@@ -2132,11 +2137,11 @@ fn check_acp_fsm_trace(
                 }
             }
         }
-        let observed = coord.total_auto_compacts()
-            + usize::from(inject_quota_bug && coord.total_auto_compacts() == max_auto);
+        let observed =
+            compacts_in_turn + usize::from(inject_quota_bug && compacts_in_turn == max_auto);
         if observed > max_auto {
             return Err(format!(
-                "ACP quota exceeded at step {idx}: total_auto_compacts={observed} > max_auto={max_auto}"
+                "ACP quota exceeded at step {idx}: compacts_in_turn={observed} > max_auto={max_auto}"
             ));
         }
     }

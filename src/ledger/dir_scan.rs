@@ -291,21 +291,26 @@ impl DirStateTracker {
     }
 
     #[inline]
-    pub fn take_ann_dirty(&mut self) -> bool {
-        let dirty = self.ann_dirty
+    pub fn peek_ann_dirty(&self) -> bool {
+        self.ann_dirty
             || !self.watcher.is_active()
             || !self.watcher.has_ann_dir_watch()
-            || self.watcher.ann_has_unwatched;
-        self.ann_dirty = false;
-        dirty
+            || self.watcher.ann_has_unwatched
     }
 
     #[inline]
-    pub fn take_summaries_dirty(&mut self) -> bool {
-        let dirty =
-            self.summaries_dirty || !self.watcher.is_active() || !self.watcher.has_root_watch();
+    pub fn clear_ann_dirty(&mut self) {
+        self.ann_dirty = false;
+    }
+
+    #[inline]
+    pub fn peek_summaries_dirty(&self) -> bool {
+        self.summaries_dirty || !self.watcher.is_active() || !self.watcher.has_root_watch()
+    }
+
+    #[inline]
+    pub fn clear_summaries_dirty(&mut self) {
         self.summaries_dirty = false;
-        dirty
     }
 
     fn refresh_summaries_sig(&mut self) {
@@ -333,6 +338,7 @@ impl DirStateTracker {
                     self.watcher.unwatch_conv_cid(cid);
                 }
                 self.watcher.watch_conv_cid(&self.conv_dir, cid, has_wal);
+                let was_known = self.file_stamps.contains_key(cid);
                 let changed = self.file_stamps.get(cid) != Some(&new_stamp);
                 if changed {
                     let old_h = self.cid_hashes.remove(cid).unwrap_or(0);
@@ -347,6 +353,9 @@ impl DirStateTracker {
                         .insert(cid.to_string(), new_stamp.eff_mtime);
                     self.file_stamps.insert(cid.to_string(), new_stamp);
                     delta.dirty_cids.push(cid.to_string());
+                    if !was_known {
+                        delta.full_rescan = true;
+                    }
                 }
             }
             None => {
