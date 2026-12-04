@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.8.4](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.3...v1.8.4) (2026-12-04)
+
+
+### Code Refactoring
+
+* O(Delta) OS-watched telemetry, modular decomposition, and PBT/FSM invariants ([#82](https://github.com/eatingDream-antigravity-plugins/context-radar/issues/82)) ([9354209](https://github.com/eatingDream-antigravity-plugins/context-radar/commit/9354209439c450f5613897a438bf3e62fe829c63))
+
 ## [1.8.3](https://github.com/eatingDream-antigravity-plugins/context-radar/compare/v1.8.2...v1.8.3) (2026-12-03)
 
 
