@@ -1,7 +1,13 @@
+pub mod dir_scan;
+mod fs_watch;
 pub mod index_db;
+mod journal_parse;
 pub mod journal_tail;
 pub mod sqlite_ro;
+pub mod step_parse;
+pub mod summaries;
 
+use chrono::{DateTime, Datelike, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,6 +176,52 @@ impl TurnSample {
     }
 }
 
+pub fn parse_iso_ts_secs(raw: &str) -> f64 {
+    let text = raw.trim();
+    if text.is_empty() {
+        return 0.0;
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc3339(text) {
+        if dt.year() < 2000 {
+            return 0.0;
+        }
+        return (dt.timestamp() as f64) + (dt.timestamp_subsec_nanos() as f64) * 1e-9;
+    }
+    let normalized = text.replace(' ', "T");
+    if let Ok(dt) = DateTime::parse_from_rfc3339(&format!("{normalized}Z")) {
+        if dt.year() < 2000 {
+            return 0.0;
+        }
+        return (dt.timestamp() as f64) + (dt.timestamp_subsec_nanos() as f64) * 1e-9;
+    }
+    if let Ok(ndt) = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f"))
+    {
+        if ndt.year() < 2000 {
+            return 0.0;
+        }
+        let dt = ndt.and_utc();
+        return (dt.timestamp() as f64) + (dt.timestamp_subsec_nanos() as f64) * 1e-9;
+    }
+    if let Ok(raw_n) = text.parse::<i64>() {
+        let ts = if raw_n >= 100_000_000_000_000_000 {
+            (raw_n as f64) * 1e-9
+        } else if raw_n >= 100_000_000_000_000 {
+            (raw_n as f64) * 1e-6
+        } else if raw_n >= 100_000_000_000 {
+            (raw_n as f64) * 1e-3
+        } else if raw_n >= 946_684_800 {
+            raw_n as f64
+        } else {
+            0.0
+        };
+        if ts >= 946_684_800.0 {
+            return ts;
+        }
+    }
+    0.0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SummaryRecord {
     pub conversation_id: String,
@@ -184,6 +236,7 @@ pub struct SummaryRecord {
     pub not_fully_idle: bool,
     pub killed: bool,
     pub last_modified_time: String,
+    pub last_modified_bits: u64,
     pub last_user_input_step_index: i64,
     pub archived: bool,
     pub pinned: bool,
@@ -191,6 +244,11 @@ pub struct SummaryRecord {
 }
 
 impl SummaryRecord {
+    #[inline]
+    pub fn last_modified_ts(&self) -> f64 {
+        f64::from_bits(self.last_modified_bits)
+    }
+
     #[inline]
     pub fn is_subagent(&self) -> bool {
         self.is_side_question
