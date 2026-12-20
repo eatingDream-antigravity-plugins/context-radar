@@ -73,7 +73,7 @@
   <rect x="152" y="74" width="276" height="28" rx="14" fill="#181E30" stroke="#6895FF" stroke-opacity="0.42"/>
   <circle cx="168" cy="88" r="4" fill="#6895FF"/>
   <text x="180" y="92.5" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="12.5" font-weight="600" fill="#82A8FF">eatingDream-antigravity-plugins</text>
-  <text x="154" y="126" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="13" fill="#8A94A8">Native Rust · MIT License</text>
+  <text x="154" y="126" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="13" fill="#8A94A8">Native Rust · MITNC-1.0 License</text>
 
   <!-- Hero Title -->
   <text x="64" y="210" font-family="ui-serif,'New York',Georgia,serif" font-size="52" font-weight="700" fill="#F2F4F8" letter-spacing="-0.8">Context Radar</text>
