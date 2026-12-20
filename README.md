@@ -12,7 +12,7 @@ Context Radar shows token use, cache hits, and cost for every Antigravity sessio
 [![CI](https://github.com/eatingDream-antigravity-plugins/context-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/eatingDream-antigravity-plugins/context-radar/actions/workflows/ci.yml)
 [![Release](assets/release-badge.svg)](https://github.com/eatingDream-antigravity-plugins/context-radar/releases)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-12151E?logo=rust&logoColor=white)
-[![License: MIT](https://img.shields.io/badge/license-MIT-12151E)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-12151E)](LICENSE)
 
 <br>
 
@@ -94,4 +94,4 @@ Part of the [Antigravity Plugins](https://github.com/eatingDream-antigravity-plu
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MITNC-1.0 License](LICENSE).

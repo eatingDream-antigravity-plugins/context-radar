@@ -2,7 +2,7 @@
 name = "context-radar-mcp"
 version = "1.8.5"
 edition = "2021"
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/eatingDream-antigravity-plugins/context-radar"
 description = "Native Rust context telemetry, 3-way cold-cache attribution, prefix-safe slice distillation, relay handoff MCP server, and execution guards for Antigravity"
 

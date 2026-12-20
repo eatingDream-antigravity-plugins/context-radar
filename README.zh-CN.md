@@ -12,7 +12,7 @@ Context Radar 在 Antigravity 侧边栏实时显示每个会话、子代理和�
 [![CI](https://github.com/eatingDream-antigravity-plugins/context-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/eatingDream-antigravity-plugins/context-radar/actions/workflows/ci.yml)
 [![Release](assets/release-badge.svg)](https://github.com/eatingDream-antigravity-plugins/context-radar/releases)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-12151E?logo=rust&logoColor=white)
-[![License: MIT](https://img.shields.io/badge/license-MIT-12151E)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-12151E)](LICENSE)
 
 <br>
 
@@ -94,4 +94,4 @@ npx skills add eatingDream-antigravity-plugins/context-radar
 
 ## 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MITNC-1.0 License](LICENSE) 发布。
