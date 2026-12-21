@@ -634,7 +634,9 @@ fn test_four_state_live_classifier_cross_model_compact_and_last_loop_rollup() {
     assert!((turns_payload.turns[0].e2e_tps - 200.0).abs() < 0.1);
 
     // Check bilingual summarize_snapshot_text (EN & zh-CN)
-    let en_txt = summarize_snapshot_text(&snap);
+    let mut en_snap = snap.clone();
+    en_snap.lang = "en".to_string();
+    let en_txt = summarize_snapshot_text(&en_snap);
     assert!(
         en_txt.contains("1 compacting") && en_txt.contains("1 error"),
         "en: {en_txt}"

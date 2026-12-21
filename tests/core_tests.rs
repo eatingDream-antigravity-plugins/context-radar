@@ -2428,14 +2428,19 @@ fn test_gemini4_180s_ttl_and_mid_loop_sub_reasons() {
     );
     let neon_plan = prepare_handoff_plan(Some(&neon_tel), 12, 0, &mut rates);
     assert_eq!(neon_plan.cache_ttl_sec, 240);
+    let fold_recipe = &neon_plan
+        .partial_compaction_recipes
+        .as_ref()
+        .unwrap()
+        .future_branch_fold;
+    let expected_ttl = if neon_plan.lang == "zh-CN" {
+        "240 秒"
+    } else {
+        "240s"
+    };
     assert!(
-        neon_plan
-            .partial_compaction_recipes
-            .as_ref()
-            .unwrap()
-            .future_branch_fold
-            .contains("240s"),
-        "Standard recipe should mention 240s TTL"
+        fold_recipe.contains(expected_ttl),
+        "Standard recipe should mention {expected_ttl} TTL, got: {fold_recipe}"
     );
 
     // 1) slow_turn_self_expiry: idle_gap = 7s (<60s) AND curr.began - prev.began = 192s (>=180s)
@@ -2761,12 +2766,21 @@ fn test_carbon_concurrency_warning_and_overlap_replica_spillover() {
     assert_eq!(snap3.summary.active_carbon_count, 3);
     assert!(snap3.summary.carbon_concurrency_warning);
     assert!(snap3.carbon_concurrency_warning);
-    assert!(snap3
-        .carbon_concurrency_note
-        .as_deref()
-        .unwrap()
-        .contains("2 or fewer"));
-    assert!(summarize_snapshot_text(&snap3).contains("2 or fewer"));
+    let expected_limit = if snap3.lang == "zh-CN" {
+        "不超过 2 个"
+    } else {
+        "2 or fewer"
+    };
+    let note = snap3.carbon_concurrency_note.as_deref().unwrap();
+    assert!(
+        note.contains(expected_limit),
+        "expected concurrency note to contain {expected_limit:?}, got: {note}"
+    );
+    let summary_txt = summarize_snapshot_text(&snap3);
+    assert!(
+        summary_txt.contains(expected_limit),
+        "expected summary text to contain {expected_limit:?}, got: {summary_txt}"
+    );
 
     let c1_tel = snap3.sessions.iter().find(|s| s.id == c1).unwrap();
     assert_eq!(c1_tel.mid_loop_breakdown.replica_spillover, 1);
