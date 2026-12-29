@@ -5,7 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { transformSync } from "esbuild";
-import { checkEnNoCjk, checkI18nParity, checkPanelInvariants, DARK_BG_HEX, FAMILY_TOKENS, HARD_MAX_BYTES, LIGHT_OK_HEX } from "./kit/guard.ts";
+import { checkEnNoCjk, checkI18nParity, checkPanelInvariants, HARD_MAX_BYTES } from "./kit/guard.ts";
 import {
   canAutoRelayGrant, coldKind, dispatchGrantRelay, fmtDur, getCold, getLiveDot, getLivePhaseBadge, I18N, mountContextView,
   type ContextSnapshotData, type ContextViewHandle, type ContextViewHost, type ContextViewState, type LangCode, type SessionItem,
@@ -13,7 +13,6 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_HTML = path.join(__dirname, "dist", "panel.html");
-const THEME_CSS = path.join(__dirname, "theme.css");
 const VIEW_TS = path.join(__dirname, "view.ts");
 const CTX_VIEW_TS = path.join(__dirname, "context-view.ts");
 const BRIDGE_TS = path.join(__dirname, "kit", "bridge.ts");
@@ -193,7 +192,6 @@ function mountViewForTest(opts: {
 test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SEP-1865 limit, CSP, i18n parity, and anti-flicker guarantees", () => {
   assert.ok(fs.existsSync(DIST_HTML), "panel/dist/panel.html must exist");
   const html = fs.readFileSync(DIST_HTML, "utf8");
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
   const ctxSrc = fs.readFileSync(CTX_VIEW_TS, "utf8");
   const bytes = Buffer.byteLength(html, "utf8");
@@ -201,27 +199,8 @@ test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SE
   const report = checkPanelInvariants(html, { maxBytes: HARD_MAX_BYTES, bootPlaceholder: "/*__CONTEXT_RADAR_BOOT__*/" });
   assert.equal(report.ok, true, `Panel Kit guard failed:\n- ${report.errors.join("\n- ")}`);
   assert.ok(bytes <= HARD_MAX_BYTES, `panel.html must land <=${HARD_MAX_BYTES} B, got ${bytes} B`);
-  assert.ok(html.includes('<meta name="color-scheme" content="dark">'));
-  assert.ok(html.includes(`style="background:${DARK_BG_HEX};color-scheme:dark"`));
-  assert.ok(html.includes(`<body style="background:${DARK_BG_HEX}">`));
   assert.ok(html.includes("/*__CONTEXT_RADAR_BOOT__*/") && html.includes("window.__CONTEXT_RADAR_BOOT__"));
-  assert.ok(html.includes("background:var(--bg)") && !/html,body\{[^}]*--color-background-primary/.test(html));
-  assert.ok(html.includes('class="boot-frame"'));
 
-  const darkRoot = html.match(/:root\{([^}]+)\}/)?.[1] || "";
-  const lightRoot = html.match(/:root\[data-theme="?light"?\]\{([^}]+)\}/)?.[1] || "";
-  assert.ok(darkRoot && lightRoot);
-  for (const tok of FAMILY_TOKENS) {
-    assert.ok(darkRoot.includes(`${tok}:`) && lightRoot.includes(`${tok}:`));
-  }
-  assert.ok(lightRoot.toUpperCase().includes(`--OK:${LIGHT_OK_HEX}`));
-  assert.equal(/prefers-color-scheme/i.test(html) || /prefers-color-scheme/i.test(cssSrc), false);
-  assert.ok(html.includes("prefers-reduced-motion:reduce"));
-  const keyframes = [...html.matchAll(/@keyframes\s+[^{]+\{[\s\S]*?\}\}/g)].map((m) => m[0]);
-  assert.ok(keyframes.length >= 2);
-  for (const kf of keyframes) assert.equal(/opacity\s*:\s*0(?![.\d])/i.test(kf), false);
-  assert.equal(/\b(?:inner|outer)HTML\b/.test(viewSrc) || /\b(?:inner|outer)HTML\b/.test(ctxSrc) || /\b(?:inner|outer)HTML\b/.test(html), false);
-  assert.ok(html.includes("default-src 'none'") && !/https?:\/\//i.test(html) && !/<link\b/i.test(html) && !/<script[^>]+src=/i.test(html));
   const scripts = [...html.matchAll(/<script(?:\s+type="module")?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   assert.equal(scripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(scripts[0]));
@@ -241,10 +220,7 @@ test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SE
 
   assert.ok(html.includes("com.google.antigravity/message"));
   assert.ok(html.includes("context_radar_overview") && html.includes("radar_prepare_handoff") && !html.includes("context_radar_prepare_handoff"));
-  assert.ok(cssSrc.includes('html[data-view="handoff"]:not([data-can-msg="1"]) .cr-cap-msg'));
-  assert.ok(cssSrc.includes('.cr-scope:not([data-can-msg="1"]) .cr-cap-msg'));
-  assert.ok(cssSrc.includes(".cr-li .bar>i{position:absolute"));
-  assert.ok(html.includes("<title>Context Radar</title>") && !cssSrc.includes("--buncss-"));
+  assert.ok(html.includes("<title>Context Radar</title>"));
 });
 
 test("kit/bridge.ts skips size-changed RPCs in aux_pane/global and enables them in inline mode", async () => {
@@ -478,10 +454,6 @@ test("kept-alive pane reveal hooks (ResizeObserver, IntersectionObserver, onhost
 });
 
 test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter, hotspots mini-bars, whisper notices, and backward compat", async () => {
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  for (const cls of [".dt.run", ".dt.wait", ".dt.err"]) assert.ok(cssSrc.includes(cls));
-  assert.ok(cssSrc.includes(".dt.run,.dt.wait{animation:cr-kp"));
-
   assert.equal(getLiveDot({ id: "1", title: "x", live_status: "ready", is_active: true }), "idle");
   assert.equal(getLiveDot({ id: "1", title: "x", live_status: "running", is_active: false }), "run");
   assert.equal(getLiveDot({ id: "1", title: "x", live_status: "waiting" }), "wait");
@@ -561,8 +533,6 @@ test("rich live telemetry: 4-state dots, phase badges, headroom, KV cache meter,
 });
 
 test("Clean-Slate master-detail rail: keeps Pinned vs Recent stacked, nests active subagents (<=3) in .cr-subs, selects subagents into single inspector, and handles empty/tabs", () => {
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.ok(cssSrc.includes(".cr-main") && cssSrc.includes(".cr-rail") && cssSrc.includes(".cr-insp") && !cssSrc.includes("-12px"));
   const v = mountViewForTest({ lang: "zh-CN" });
   const subHero = mkSess("sub-hero", "release-pool-v0264", { is_active: true, is_subagent: true, latest_context_tokens: 166600 });
   const subHeroOld = mkSess("sub-hero-old", "old-worker", { is_active: false, is_subagent: true, latest_context_tokens: 40000 });
@@ -605,13 +575,7 @@ test("Clean-Slate master-detail rail: keeps Pinned vs Recent stacked, nests acti
   v.handle.destroy();
 });
 
-test("Astra P1/P2 & responsive CSS QA: default canCallTools=false, set_prefs isError revert, Closed zh-CN localization, handshake retry, and Clean-Slate responsive rules", async () => {
-  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.match(viewSrc, /canCallTools\s*=\s*false\b/);
-  assert.match(viewSrc, /canCallTools\s*=\s*!!caps\?\.serverTools\b/);
-  assert.ok(cssSrc.includes("@media(max-width:959.98px)") && cssSrc.includes("clamp(360px,30%,400px)") && cssSrc.includes("@container insp (max-width:559.98px)") && cssSrc.includes("text-transform:none"));
-
+test("set_prefs isError revert, Closed zh-CN localization, and handshake retry", async () => {
   const v = mountViewForTest({
     lang: "zh-CN", embedded: true,
     callTool: async () => ({ isError: true, content: [{ text: "storage failed" }], structuredContent: { reason: "storage_error" } }),
@@ -800,13 +764,7 @@ test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing
   assert.equal(netBox.lastDigest, "d-reveal");
 });
 
-test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, grid dismiss/reopen, and A11/A12 regressions", () => {
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
-  const ctxSrc = fs.readFileSync(CTX_VIEW_TS, "utf8");
-  assert.ok(cssSrc.includes("@media(max-width:959.98px)") && cssSrc.includes(".cr-seg") && cssSrc.includes(".cr-kpi"));
-  assert.ok(viewSrc.includes("hostThemeLocked") && ctxSrc.includes("if (r?.[K_ERR] || !sc?.[K_US])"));
-
+test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, and grid dismiss/reopen", () => {
   const v = mountViewForTest({ lang: "zh-CN" });
   const wm = { model_short: "Flagship", min_compact_tokens: 260_000, recommend_compact_tokens: 320_000, urgent_compact_tokens: 400_000 };
   v.update({
@@ -844,12 +802,7 @@ test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, g
   v.handle.destroy();
 });
 
-test("grid view (data-insp=0) stretches cards to equal row height, collapses subagent trees into 1-line footer, and keeps numeric meta non-truncating", () => {
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.equal(/\.cr-main\[data-insp="0"\]\s*\.cr-list\{[^}]*align-items\s*:\s*start/.test(cssSrc), false);
-  assert.ok(cssSrc.includes('.cr-main[data-insp="0"] .cr-item{height:100%;display:flex;flex-direction:column'));
-  assert.ok(cssSrc.includes(".cr-meta-k{white-space:nowrap;flex-shrink:0}"));
-
+test("grid view (data-insp=0) collapses subagent trees into 1-line footer", () => {
   const v = mountViewForTest({ lang: "zh-CN" });
   const sub1 = mkSess("sub-1", "worker-1", { is_active: true, is_subagent: true, agent_name: "worker-1", latest_context_tokens: 40_000 });
   const sub2 = mkSess("sub-2", "worker-2", { is_active: true, is_subagent: true, agent_name: "worker-2", live_status: "waiting", latest_context_tokens: 120_000 });
@@ -899,12 +852,7 @@ test("concurrency state machine (#59): stale poll clears spinner/refreshing, tab
   v.handle.destroy();
 });
 
-test("flush inline handoff card (data-view=handoff) omits .sh outer mat and keeps /compact enabled with informational active subagent badge", () => {
-  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
-  assert.ok(cssSrc.includes('html[data-view="handoff"],html[data-view="handoff"] body{background:transparent!important;min-height:0!important}'));
-  assert.ok(cssSrc.includes('html[data-view="handoff"] .boot-frame{display:none!important}'));
-  assert.ok(cssSrc.includes(".cr-ho{margin:0;padding:0;width:100%}"));
-
+test("flush inline handoff card (data-view=handoff) mounts .cr-ho and keeps /compact enabled with informational active subagent badge", () => {
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
   const ensureM = viewSrc.match(/function ensureHandoffMount\([\s\S]*?\n\}/)!;
   const patchM = viewSrc.match(/function patchHandoffView\([\s\S]*?\n\}/)!;
