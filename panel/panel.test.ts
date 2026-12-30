@@ -13,6 +13,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_HTML = path.join(__dirname, "dist", "panel.html");
+const THEME_CSS = path.join(__dirname, "theme.css");
 const VIEW_TS = path.join(__dirname, "view.ts");
 const CTX_VIEW_TS = path.join(__dirname, "context-view.ts");
 const BRIDGE_TS = path.join(__dirname, "kit", "bridge.ts");
@@ -220,6 +221,9 @@ test("panel/dist/panel.html meets Lucid Indigo Panel Kit invariants, <=10 MiB SE
 
   assert.ok(html.includes("com.google.antigravity/message"));
   assert.ok(html.includes("context_radar_overview") && html.includes("radar_prepare_handoff") && !html.includes("context_radar_prepare_handoff"));
+  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
+  assert.ok(cssSrc.includes('html[data-view="handoff"]:not([data-can-msg="1"]) .cr-cap-msg'));
+  assert.ok(cssSrc.includes('.cr-scope:not([data-can-msg="1"]) .cr-cap-msg'));
   assert.ok(html.includes("<title>Context Radar</title>"));
 });
 
@@ -575,7 +579,11 @@ test("Clean-Slate master-detail rail: keeps Pinned vs Recent stacked, nests acti
   v.handle.destroy();
 });
 
-test("set_prefs isError revert, Closed zh-CN localization, and handshake retry", async () => {
+test("fail-closed canCallTools=false capability gate, set_prefs isError revert, Closed zh-CN localization, and handshake retry", async () => {
+  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
+  assert.match(viewSrc, /canCallTools\s*=\s*false\b/);
+  assert.match(viewSrc, /canCallTools\s*=\s*!!caps\?\.serverTools\b/);
+
   const v = mountViewForTest({
     lang: "zh-CN", embedded: true,
     callTool: async () => ({ isError: true, content: [{ text: "storage failed" }], structuredContent: { reason: "storage_error" } }),
@@ -764,7 +772,11 @@ test("weak-net SWR boot: localStorage hydration/redaction, fresh-boot coalescing
   assert.equal(netBox.lastDigest, "d-reveal");
 });
 
-test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, and grid dismiss/reopen", () => {
+test("Clean-Slate triage verdicts, healthy quiet state, warn/compact callouts, grid dismiss/reopen, and hostThemeLocked/thm revert guards", () => {
+  const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
+  const ctxSrc = fs.readFileSync(CTX_VIEW_TS, "utf8");
+  assert.ok(viewSrc.includes("hostThemeLocked") && ctxSrc.includes("if (r?.[K_ERR] || !sc?.[K_US])"));
+
   const v = mountViewForTest({ lang: "zh-CN" });
   const wm = { model_short: "Flagship", min_compact_tokens: 260_000, recommend_compact_tokens: 320_000, urgent_compact_tokens: 400_000 };
   v.update({
@@ -853,6 +865,10 @@ test("concurrency state machine (#59): stale poll clears spinner/refreshing, tab
 });
 
 test("flush inline handoff card (data-view=handoff) mounts .cr-ho and keeps /compact enabled with informational active subagent badge", () => {
+  const cssSrc = fs.readFileSync(THEME_CSS, "utf8");
+  assert.ok(cssSrc.includes('html[data-view="handoff"],html[data-view="handoff"] body{background:transparent!important;min-height:0!important}'));
+  assert.ok(cssSrc.includes('html[data-view="handoff"] .boot-frame{display:none!important}'));
+
   const viewSrc = fs.readFileSync(VIEW_TS, "utf8");
   const ensureM = viewSrc.match(/function ensureHandoffMount\([\s\S]*?\n\}/)!;
   const patchM = viewSrc.match(/function patchHandoffView\([\s\S]*?\n\}/)!;
